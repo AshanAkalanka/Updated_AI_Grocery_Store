@@ -1,14 +1,19 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Mail, Lock, ShoppingBag } from 'lucide-react';
+import { Mail, Lock, Eye, EyeOff, Leaf, Star, ShoppingBag, ArrowRight } from 'lucide-react';
 import { GoogleLogin } from '@react-oauth/google';
 import api from '../api';
+import { useAuth } from '../context/AuthContext';
+import './Login.css';
 
-function Login({ setIsLoggedIn, setUserRole, setIsActive }) {
+function Login() {
+  const { login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [focusedField, setFocusedField] = useState(null);
   const navigate = useNavigate();
 
   const handleLogin = async (e) => {
@@ -26,16 +31,14 @@ function Login({ setIsLoggedIn, setUserRole, setIsActive }) {
       });
 
       const data = response.data;
-      localStorage.setItem('token', data.access_token);
-      localStorage.setItem('role', data.role);
-      localStorage.setItem('isActive', String(data.is_active));
-      localStorage.setItem('user_id', String(data.user.id));
-
-      setIsLoggedIn(true);
-      setUserRole(data.role);
-      setIsActive(data.is_active);
+      login(data.access_token, {
+        ...data.user,
+        role: data.role,
+        is_active: data.is_active,
+      });
 
       if (data.role === 'admin') navigate('/admin');
+      else if (data.role === 'driver') navigate('/driver');
       else navigate('/');
     } catch (err) {
       setError(err.response?.data?.detail || 'Invalid email or password');
@@ -51,13 +54,11 @@ function Login({ setIsLoggedIn, setUserRole, setIsActive }) {
       });
 
       const data = response.data;
-      localStorage.setItem('token', data.access_token);
-      localStorage.setItem('role', data.role);
-      localStorage.setItem('isActive', String(data.is_active));
-      localStorage.setItem('user_id', String(data.user.id));
-      setIsLoggedIn(true);
-      setUserRole(data.role);
-      setIsActive(data.is_active);
+      login(data.access_token, {
+        ...data.user,
+        role: data.role,
+        is_active: data.is_active,
+      });
       if (data.role === 'admin') navigate('/admin');
       else navigate('/');
     } catch (err) {
@@ -66,99 +67,166 @@ function Login({ setIsLoggedIn, setUserRole, setIsActive }) {
   };
 
   return (
-    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '80vh', backgroundColor: 'var(--bg-main)' }}>
-      <div className="card animate-fade-in" style={{ width: '100%', maxWidth: '400px', padding: '40px' }}>
-
-        <div style={{ textAlign: 'center', marginBottom: '30px' }}>
-          <div style={{
-            backgroundColor: 'var(--color-primary)',
-            width: '48px', height: '48px',
-            borderRadius: '12px',
-            display: 'flex', justifyContent: 'center', alignItems: 'center',
-            margin: '0 auto 15px auto'
-          }}>
-            <ShoppingBag size={24} color="white" />
-          </div>
-          <h2 className="text-title" style={{ fontSize: '24px', margin: '0 0 5px 0' }}>Welcome to Ransara</h2>
-          <p className="text-subtitle" style={{ fontSize: '14px', margin: '0' }}>Login to your grocery store account</p>
+    <div className="login-root">
+      {/* ── Left panel ── */}
+      <div className="login-hero">
+        <div className="login-hero-blobs">
+          <div className="blob blob-1" />
+          <div className="blob blob-2" />
+          <div className="blob blob-3" />
         </div>
 
-        {error && (
-          <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', padding: '12px', borderRadius: '8px', fontSize: '13px', marginBottom: '16px' }}>
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-
-          <div>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-main)', marginBottom: '6px' }}>
-              Email Address
-            </label>
-            <div style={{ position: 'relative' }}>
-              <Mail size={16} color="var(--text-light)" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-              <input
-                type="email"
-                placeholder="Enter your email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                className="input-field"
-                style={{ paddingLeft: '38px' }}
-              />
+        <div className="login-hero-content">
+          {/* Brand */}
+          <div className="login-brand">
+            <div className="login-brand-icon">
+              <img src="/logo.png" alt="FreshCart logo" className="login-brand-logo" />
             </div>
+            <span className="login-brand-name">FreshCart</span>
           </div>
 
-          <div>
-            <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: 'var(--text-main)', marginBottom: '6px' }}>
-              Password
-            </label>
-            <div style={{ position: 'relative' }}>
-              <Lock size={16} color="var(--text-light)" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-              <input
-                type="password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className="input-field"
-                style={{ paddingLeft: '38px' }}
-              />
+          {/* Headline */}
+          <h1 className="login-hero-headline">
+            Fresh groceries,<br />delivered fast 🌿
+          </h1>
+          <p className="login-hero-sub">
+            Shop smarter with AI-powered recommendations and same-day delivery right to your door.
+          </p>
+
+          {/* Feature pills */}
+          <div className="login-features">
+            {[
+              { icon: <Leaf size={14} />, label: '100% Fresh Produce' },
+              { icon: <Star size={14} />, label: 'AI Recommendations' },
+              { icon: <ShoppingBag size={14} />, label: 'Same-Day Delivery' },
+            ].map(({ icon, label }) => (
+              <div className="login-feature-pill" key={label}>
+                {icon}
+                <span>{label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Right panel ── */}
+      <div className="login-form-panel">
+        <div className="login-form-inner animate-fade-in">
+
+          {/* Header */}
+          <div className="login-form-header">
+            <div className="login-form-badge">Welcome back</div>
+            <h2 className="login-form-title">Sign in to your account</h2>
+            <p className="login-form-subtitle">Enter your credentials to continue shopping</p>
+          </div>
+
+          {/* Error */}
+          {error && (
+            <div className="login-error" role="alert">
+              <span className="login-error-icon">⚠</span>
+              {error}
             </div>
+          )}
+
+          {/* Form */}
+          <form onSubmit={handleLogin} className="login-form" noValidate>
+
+            {/* Email */}
+            <div className={`login-field ${focusedField === 'email' ? 'login-field--focused' : ''} ${email ? 'login-field--filled' : ''}`}>
+              <label className="login-label" htmlFor="login-email">Email address</label>
+              <div className="login-input-wrap">
+                <span className="login-input-icon">
+                  <Mail size={16} />
+                </span>
+                <input
+                  id="login-email"
+                  type="email"
+                  className="login-input"
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  onFocus={() => setFocusedField('email')}
+                  onBlur={() => setFocusedField(null)}
+                  required
+                  autoComplete="email"
+                />
+              </div>
+            </div>
+
+            {/* Password */}
+            <div className={`login-field ${focusedField === 'password' ? 'login-field--focused' : ''} ${password ? 'login-field--filled' : ''}`}>
+              <label className="login-label" htmlFor="login-password">Password</label>
+              <div className="login-input-wrap">
+                <span className="login-input-icon">
+                  <Lock size={16} />
+                </span>
+                <input
+                  id="login-password"
+                  type={showPassword ? 'text' : 'password'}
+                  className="login-input"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  onFocus={() => setFocusedField('password')}
+                  onBlur={() => setFocusedField(null)}
+                  required
+                  autoComplete="current-password"
+                />
+                <button
+                  type="button"
+                  className="login-eye-btn"
+                  onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            {/* Submit */}
+            <button
+              type="submit"
+              id="login-submit-btn"
+              disabled={loading}
+              className={`login-btn-submit ${loading ? 'login-btn-submit--loading' : ''}`}
+            >
+              {loading ? (
+                <>
+                  <span className="login-spinner" />
+                  Signing in…
+                </>
+              ) : (
+                <>
+                  Sign In
+                  <ArrowRight size={17} />
+                </>
+              )}
+            </button>
+          </form>
+
+          {/* Divider */}
+          <div className="login-divider">
+            <span>or continue with</span>
           </div>
 
-          <button type="submit" disabled={loading} className="btn btn-primary" style={{ width: '100%', padding: '12px', fontSize: '15px', opacity: loading ? 0.7 : 1 }}>
-            {loading ? 'Signing in...' : 'Sign In'}
-          </button>
-        </form>
+          {/* Google */}
+          <div className="login-google-wrap">
+            <GoogleLogin
+              onSuccess={handleGoogleSuccess}
+              onError={() => setError('Google Login Failed')}
+            />
+          </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', margin: '20px 0' }}>
-          <div style={{ flex: 1, height: '1px', backgroundColor: 'var(--border-light)' }}></div>
-          <span style={{ margin: '0 10px', fontSize: '12px', color: 'var(--text-light)', fontWeight: '600' }}>OR</span>
-          <div style={{ flex: 1, height: '1px', backgroundColor: 'var(--border-light)' }}></div>
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
-          <GoogleLogin
-            onSuccess={handleGoogleSuccess}
-            onError={() => {
-              setError('Google Login Failed');
-            }}
-          />
-        </div>
-
-        <div style={{ textAlign: 'center', marginTop: '20px', fontSize: '13px' }}>
-          <p style={{ color: 'var(--text-main)' }}>
-            Don't have an account?{' '}
-            <Link to="/register" style={{ color: 'var(--color-primary)', fontWeight: '500', textDecoration: 'none' }}>
-              Register here
+          {/* Footer links */}
+          <div className="login-form-footer">
+            <p>
+              Don't have an account?{' '}
+              <Link to="/register" className="login-link">Create one free</Link>
+            </p>
+            <Link to="/" className="login-guest-link">
+              Continue as guest →
             </Link>
-          </p>
-          <p style={{ marginTop: '10px' }}>
-            <Link to="/" style={{ color: 'var(--text-muted)', textDecoration: 'none', fontWeight: '500' }}>
-              Continue as Guest
-            </Link>
-          </p>
+          </div>
         </div>
       </div>
     </div>

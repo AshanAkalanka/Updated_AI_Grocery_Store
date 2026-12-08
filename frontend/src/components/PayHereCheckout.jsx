@@ -1,3 +1,8 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { CreditCard, Loader, CheckCircle, AlertCircle } from 'lucide-react';
+
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+
 /**
  * PayHereCheckout.jsx
  * -------------------
@@ -10,10 +15,6 @@
  *
  * The merchant_secret is NEVER sent to this component — it stays on the server.
  */
-
-import React, { useEffect, useRef, useState } from 'react';
-import { CreditCard, Loader, AlertCircle, CheckCircle } from 'lucide-react';
-
 const PAYHERE_SDK_URL = import.meta.env.VITE_PAYHERE_SANDBOX === 'true'
   ? 'https://www.payhere.lk/lib/payhere.js'
   : 'https://www.payhere.lk/lib/payhere.js';  // same URL, sandbox toggled via merchant config
@@ -34,7 +35,7 @@ function loadPayHereSDK() {
 
 /**
  * @param {object}   props
- * @param {number}   props.orderId        - Ransara order ID returned after checkout
+ * @param {number}   props.orderId        - FreshCart order ID returned after checkout
  * @param {string}   props.token          - JWT token for API calls
  * @param {function} props.onSuccess      - called when payment confirmed
  * @param {function} props.onCancel       - called when user cancels
@@ -63,7 +64,7 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
         return;
       }
       try {
-        const res = await fetch(`http://localhost:8000/payment/status/${orderId}`, {
+        const res = await fetch(`${API_URL}/payment/status/${orderId}`, {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (!res.ok) return;
@@ -91,7 +92,7 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
       await loadPayHereSDK();
 
       // 2. Get server-generated payload + hash
-      const res = await fetch('http://localhost:8000/payment/initiate', {
+      const res = await fetch(API_URL + '/payment/initiate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ order_id: orderId, currency: 'LKR' }),
@@ -103,9 +104,17 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
       const payload = await res.json();
 
       // 3. Attach PayHere event handlers
-      window.payhere.onCompleted = () => {
-        // onCompleted fires when the popup UI closes — NOT a payment confirmation.
-        // Do NOT trust this event alone. Start polling for the actual webhook result.
+      window.payhere.onCompleted = async () => {
+        // onCompleted fires when the popup UI closes.
+        // For local development, trigger our mock webhook since PayHere can't reach localhost
+        if (API_URL.includes('localhost') || API_URL.includes('127.0.0.1')) {
+          try {
+            await fetch(`${API_URL}/payment/mock-webhook/${orderId}`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}` }
+            });
+          } catch (e) { console.error('Mock webhook failed', e); }
+        }
         startPolling();
       };
       window.payhere.onDismissed = () => {
@@ -137,7 +146,7 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
     return (
       <div style={{
         display: 'flex', alignItems: 'center', gap: '12px',
-        padding: '14px 18px', borderRadius: '10px',
+        padding: '14px 18px', borderRadius: '16px',
         background: '#f0fdf4', border: '1px solid #bbf7d0',
       }}>
         <CheckCircle size={20} color="#16a34a" />
@@ -153,7 +162,7 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
     return (
       <div style={{
         display: 'flex', flexDirection: 'column', gap: '10px',
-        padding: '14px 18px', borderRadius: '10px',
+        padding: '14px 18px', borderRadius: '16px',
         background: '#fffbeb', border: '1px solid #fde68a',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -172,7 +181,7 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
     return (
       <div style={{
         display: 'flex', alignItems: 'center', gap: '12px',
-        padding: '14px 18px', borderRadius: '10px',
+        padding: '14px 18px', borderRadius: '16px',
         background: '#fffbeb', border: '1px solid #fde68a',
       }}>
         <AlertCircle size={20} color="#d97706" />
@@ -180,7 +189,7 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
           <div style={{ fontWeight: '700', fontSize: '14px', color: '#b45309' }}>Payment Cancelled</div>
           <div style={{ fontSize: '12px', color: '#d97706' }}>You can try again below.</div>
         </div>
-        <button onClick={openPayHere} className="btn btn-primary" style={{ marginLeft: 'auto', padding: '8px 16px', fontSize: '13px' }}>
+        <button onClick={openPayHere} className="btn btn-primary" style={{ marginLeft: 'auto', padding: '8px 16px', fontSize: '13px', borderRadius: '9999px' }}>
           Try Again
         </button>
       </div>
@@ -191,7 +200,7 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
     return (
       <div style={{
         display: 'flex', flexDirection: 'column', gap: '10px',
-        padding: '14px 18px', borderRadius: '10px',
+        padding: '14px 18px', borderRadius: '16px',
         background: '#fef2f2', border: '1px solid #fecaca',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -199,7 +208,7 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
           <div style={{ fontWeight: '700', fontSize: '14px', color: '#991b1b' }}>Payment Error</div>
         </div>
         <div style={{ fontSize: '13px', color: '#b91c1c' }}>{errorMsg}</div>
-        <button onClick={openPayHere} className="btn btn-primary" style={{ alignSelf: 'flex-start', padding: '8px 16px', fontSize: '13px' }}>
+        <button onClick={openPayHere} className="btn btn-primary" style={{ alignSelf: 'flex-start', padding: '8px 16px', fontSize: '13px', borderRadius: '9999px' }}>
           Retry Payment
         </button>
       </div>
@@ -211,7 +220,7 @@ export default function PayHereCheckout({ orderId, token, onSuccess, onCancel, o
       onClick={openPayHere}
       disabled={status === 'loading'}
       className="btn btn-primary"
-      style={{ width: '100%', padding: '14px', fontSize: '15px', borderRadius: '8px', justifyContent: 'center', opacity: status === 'loading' ? 0.8 : 1 }}
+      style={{ width: '100%', padding: '14px', fontSize: '15px', borderRadius: '9999px', justifyContent: 'center', opacity: status === 'loading' ? 0.8 : 1 }}
     >
       {status === 'loading' ? (
         <>

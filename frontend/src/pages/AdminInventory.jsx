@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import ReactCrop from 'react-image-crop';
-import 'react-image-crop/dist/ReactCrop.css';
-import { Package, Tag, Plus, Edit, Sparkles, Loader, X, Image as ImageIcon, Copy, History as HistoryIcon, Layers } from 'lucide-react';
+import { Package, Plus, Search, Edit2, Trash2, ChevronDown, ChevronUp, X, AlertTriangle, Tag, Layers, Edit, Image as ImageIcon, Loader, Sparkles, History as HistoryIcon } from 'lucide-react';
+import api from '../api';
+import AdminModal from '../components/AdminModal';
 
 function AdminInventory() {
   const [products, setProducts] = useState([]);
@@ -18,7 +18,7 @@ function AdminInventory() {
   // Forms
   const [categoryData, setCategoryData] = useState({ name: '', description: '', discount_percentage: '' });
   
-  const initialProductState = { product_name: '', sku: '', category_ids: [], supplier_id: '', unit_of_measure: 'Units', keywords: '', description: '' };
+  const initialProductState = { product_name: '', sku: '', category_ids: [], supplier_id: '', unit_of_measure: 'Units', keywords: '', description: '', image_url: null };
   const [productData, setProductData] = useState(initialProductState);
   
   const initialStockState = { batch_number: '', buying_price: '', retail_price: '', current_quantity: '', unit_weight_kg: '', manufacture_date: '', expiry_date: '' };
@@ -37,14 +37,8 @@ function AdminInventory() {
   const [productImagePreview, setProductImagePreview] = useState(null);
   const [batchImageFile, setBatchImageFile] = useState(null);
   const [batchImagePreview, setBatchImagePreview] = useState(null);
-
-  // Cropper States
-  const [cropModalOpen, setCropModalOpen] = useState(false);
-  const [cropTarget, setCropTarget] = useState(null); 
-  const [imgSrc, setImgSrc] = useState('');
-  const [crop, setCrop] = useState({ unit: '%', width: 50, aspect: 1 });
-  const [completedCrop, setCompletedCrop] = useState(null);
-  const imgRef = useRef(null);
+  const [isSavingProduct, setIsSavingProduct] = useState(false);
+  const [isSavingStock, setIsSavingStock] = useState(false);
 
   // BATCH MANAGEMENT STATES
   const [selectedProduct, setSelectedProduct] = useState(null); 
@@ -65,17 +59,16 @@ function AdminInventory() {
   const fetchData = async () => {
     const token = localStorage.getItem('token');
     if (!token) return navigate('/login');
-    const headers = { 'Authorization': `Bearer ${token}` };
     try {
       const [prodRes, catRes, supRes] = await Promise.all([
-        fetch('http://localhost:8000/inventory/products', { headers }),
-        fetch('http://localhost:8000/inventory/categories', { headers }),
-        fetch('http://localhost:8000/suppliers/', { headers })
+        api.get('/inventory/products', { skipGlobal403: true }),
+        api.get('/inventory/categories', { skipGlobal403: true }),
+        api.get('/suppliers/', { skipGlobal403: true })
       ]);
-      if (prodRes.ok) setProducts(await prodRes.json());
-      if (catRes.ok) setCategories(await catRes.json());
-      if (supRes.ok) setSuppliers(await supRes.json());
-    } catch (error) { console.error(error); }
+      setProducts(prodRes.data);
+      setCategories(catRes.data);
+      setSuppliers(supRes.data);
+    } catch (error) { console.error('fetchData error:', error); }
   };
 
   // Derived: filtered + sorted product list used by the table
@@ -106,16 +99,18 @@ function AdminInventory() {
       alert("Please enter a product name first!"); return;
     }
     setIsGeneratingAI(true);
-    const token = localStorage.getItem('token');
     const catNames = categories.filter(c => productData.category_ids.includes(c.id)).map(c => c.name).join(", ");
     
     try {
-      const res = await fetch('http://localhost:8000/inventory/generate-keywords', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ product_name: productData.product_name, description: productData.description || "", categories: catNames })
+      const res = await api.post('/inventory/generate-keywords', {
+        name: productData.product_name, description: `${productData.description || ''} ${catNames}`.trim()
       });
-      if (res.ok) setSuggestedKeywords((await res.json()).keywords);
+      if (res.status < 300) {
+        const generated = Array.isArray(res.data.keywords)
+          ? res.data.keywords
+          : String(res.data.keywords || '').split(',').map(keyword => keyword.trim()).filter(Boolean);
+        setSuggestedKeywords(generated);
+      }
     } catch (err) { console.error("AI Error:", err); }
     setIsGeneratingAI(false);
   };
@@ -162,11 +157,26 @@ function AdminInventory() {
   };
 
   const processImageFile = (file, target) => {
-    if (!file || !file.type.startsWith('image/')) { alert("Please upload a valid image file."); return; }
-    setCropTarget(target); setCrop({ unit: '%', width: 50, aspect: 1 }); 
-    const reader = new FileReader();
-    reader.addEventListener('load', () => setImgSrc(reader.result?.toString() || ''));
-    reader.readAsDataURL(file); setCropModalOpen(true);
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+    if (!file || !allowedTypes.includes(file.type)) {
+      alert('Please choose a JPEG, PNG, GIF, or WebP image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Image must not exceed 5 MB.');
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    if (target === 'product') {
+      if (productImagePreview?.startsWith('blob:')) URL.revokeObjectURL(productImagePreview);
+      setProductImageFile(file);
+      setProductImagePreview(previewUrl);
+    } else {
+      if (batchImagePreview?.startsWith('blob:')) URL.revokeObjectURL(batchImagePreview);
+      setBatchImageFile(file);
+      setBatchImagePreview(previewUrl);
+    }
   };
 
   const handleFileSelect = (e, target) => { if (e.target.files && e.target.files.length > 0) processImageFile(e.target.files[0], target); e.target.value = null; };
@@ -174,40 +184,22 @@ function AdminInventory() {
   const handleDragLeave = (e, target) => { e.preventDefault(); e.stopPropagation(); setDragActive(prev => ({ ...prev, [target]: false })); };
   const handleDrop = (e, target) => { e.preventDefault(); e.stopPropagation(); setDragActive(prev => ({ ...prev, [target]: false })); if (e.dataTransfer.files && e.dataTransfer.files.length > 0) processImageFile(e.dataTransfer.files[0], target); };
 
-  const handleSaveCrop = () => {
-    if (!completedCrop || !imgRef.current) return;
-    const image = imgRef.current; const canvas = document.createElement('canvas');
-    const scaleX = image.naturalWidth / image.width; const scaleY = image.naturalHeight / image.height;
-    canvas.width = completedCrop.width; canvas.height = completedCrop.height;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(image, completedCrop.x * scaleX, completedCrop.y * scaleY, completedCrop.width * scaleX, completedCrop.height * scaleY, 0, 0, completedCrop.width, completedCrop.height);
-
-    canvas.toBlob((blob) => {
-      if (!blob) return;
-      const file = new File([blob], 'cropped.jpg', { type: 'image/jpeg' });
-      const previewUrl = URL.createObjectURL(blob);
-      if (cropTarget === 'product') { setProductImageFile(file); setProductImagePreview(previewUrl); } 
-      else if (cropTarget === 'batch') { setBatchImageFile(file); setBatchImagePreview(previewUrl); }
-      setCropModalOpen(false); setImgSrc(''); setCompletedCrop(null);
-    }, 'image/jpeg', 0.95);
-  };
-
   const uploadImageToServer = async (file) => {
-    const token = localStorage.getItem('token');
-    const formData = new FormData(); formData.append("file", file);
-    const res = await fetch('http://localhost:8000/inventory/upload-image', { method: 'POST', headers: { 'Authorization': `Bearer ${token}` }, body: formData });
-    if (res.ok) return (await res.json()).image_url; return null;
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    const res = await api.post('/inventory/upload-image', formData);
+    if (!res.data?.image_url) throw new Error('The server did not return an image URL.');
+    return res.data.image_url;
   };
 
   const handleAddCategory = async (e) => {
     e.preventDefault();
-    const token = localStorage.getItem('token');
+    setIsSavingProduct(true);
     try {
-      const res = await fetch('http://localhost:8000/inventory/categories', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, 
-        body: JSON.stringify({ name: categoryData.name, description: categoryData.description, discount_percentage: categoryData.discount_percentage || 0 })
+      const res = await api.post('/inventory/categories', {
+        name: categoryData.name, description: categoryData.description, discount_percentage: categoryData.discount_percentage || 0
       });
-      if (res.ok) {
+      if (res.status < 300) {
         setShowCategoryForm(false); setCategoryData({ name: '', description: '', discount_percentage: '' }); fetchData();
       } else { alert("Failed to create category"); }
     } catch (error) { console.error(error); }
@@ -215,31 +207,77 @@ function AdminInventory() {
 
   const handleSaveProduct = async (e) => {
     e.preventDefault();
-    const token = localStorage.getItem('token');
     const payload = { ...productData };
-    if (!payload.sku.trim()) delete payload.sku; 
-    if (payload.category_ids.length === 0) { alert("Please select at least one category."); return; }
 
-    if (productImageFile) {
-      const uploadedUrl = await uploadImageToServer(productImageFile);
-      if (uploadedUrl) payload.image_url = uploadedUrl;
+    // Validate required fields explicitly before sending
+    if (!payload.product_name || !payload.product_name.trim()) {
+      alert('Product name is required.'); return;
     }
-    
-    const url = editingProductId ? `http://localhost:8000/inventory/products/${editingProductId}` : 'http://localhost:8000/inventory/products';
-    const method = editingProductId ? 'PUT' : 'POST';
+    if (!payload.supplier_id || payload.supplier_id === '') {
+      alert('Please select a supplier.'); return;
+    }
+    if (payload.category_ids.length === 0) {
+      alert('Please select at least one category.'); return;
+    }
 
-    const res = await fetch(url, { method: method, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify(payload) });
+    // Coerce types so Pydantic never receives wrong types
+    payload.supplier_id = parseInt(payload.supplier_id, 10);
+    if (isNaN(payload.supplier_id)) { alert('Invalid supplier selected.'); return; }
+    if (!payload.sku || !payload.sku.trim()) delete payload.sku;
+    // Send empty string description as null so backend optional field is satisfied
+    if (!payload.description) payload.description = null;
+    if (!payload.keywords) payload.keywords = null;
+    if (!payload.image_url) delete payload.image_url;
 
-    if (res.ok) {
-      setShowProductForm(false); setEditingProductId(null);
-      setProductData(initialProductState); setProductImageFile(null); setProductImagePreview(null); setSuggestedKeywords([]);
-      fetchData(); 
+    try {
+      if (productImageFile) {
+        const uploadedUrl = await uploadImageToServer(productImageFile);
+        if (uploadedUrl) payload.image_url = uploadedUrl;
+      }
+
+      const url = editingProductId
+        ? `/inventory/products/${editingProductId}`
+        : '/inventory/products';
+
+      const res = editingProductId
+        ? await api.put(url, payload)
+        : await api.post(url, payload);
+
+      if (res.status < 300) {
+        setShowProductForm(false);
+        setEditingProductId(null);
+        setProductData(initialProductState);
+        setProductImageFile(null);
+        setProductImagePreview(null);
+        setSuggestedKeywords([]);
+        fetchData();
+      } else {
+        alert('Failed to save product. Please check all fields and try again.');
+      }
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      const msg = Array.isArray(detail)
+        ? detail.map(d => d.msg || d.loc?.join('.') + ': ' + d.msg || JSON.stringify(d)).join('\n')
+        : (detail || err.message || 'Unknown error');
+      alert('Error saving product:\n' + msg);
+    } finally {
+      setIsSavingProduct(false);
     }
   };
 
   const handleAddStock = async (e) => {
     e.preventDefault();
-    const token = localStorage.getItem('token');
+    if (parseFloat(stockData.current_quantity) < 0 || parseFloat(stockData.buying_price) < 0 || parseFloat(stockData.retail_price) < 0) {
+      alert("Values cannot be negative.");
+      return;
+    }
+    
+    if (stockData.manufacture_date && stockData.expiry_date) {
+      if (new Date(stockData.expiry_date) <= new Date(stockData.manufacture_date)) {
+        alert("Expiration date must be after the Manufactured date.");
+        return;
+      }
+    }
     const payload = {
       product_id: showStockForm, batch_number: stockData.batch_number, buying_price: parseFloat(stockData.buying_price), retail_price: parseFloat(stockData.retail_price), current_quantity: parseFloat(stockData.current_quantity),
       unit_weight_kg: stockData.unit_weight_kg ? parseFloat(stockData.unit_weight_kg) : null,
@@ -247,12 +285,24 @@ function AdminInventory() {
       expiry_date: stockData.expiry_date ? new Date(stockData.expiry_date).toISOString() : null
     };
 
-    if (batchImageFile) { const uploadedUrl = await uploadImageToServer(batchImageFile); if (uploadedUrl) payload.image_url = uploadedUrl; }
-
-    const res = await fetch('http://localhost:8000/inventory/batches', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` }, body: JSON.stringify(payload) });
-
-    if (res.ok) {
-      setShowStockForm(null); setStockData(initialStockState); setBatchImageFile(null); setBatchImagePreview(null); fetchData(); 
+    setIsSavingStock(true);
+    try {
+      if (batchImageFile) {
+        payload.image_url = await uploadImageToServer(batchImageFile);
+      }
+      const res = await api.post('/inventory/batches', payload);
+      if (res.status < 300) {
+        setShowStockForm(null); setStockData(initialStockState); setBatchImageFile(null); setBatchImagePreview(null); fetchData();
+      } else {
+        alert('Failed to add stock batch. Please try again.');
+      }
+    } catch (err) {
+      const detail = err.response?.data?.detail;
+      alert('Error adding stock: ' + (Array.isArray(detail)
+        ? detail.map(d => d.msg || JSON.stringify(d)).join('\n')
+        : (detail || err.message || 'Unknown error')));
+    } finally {
+      setIsSavingStock(false);
     }
   };
 
@@ -264,9 +314,8 @@ function AdminInventory() {
 
   const openReceiveStock = async (product) => {
     setShowStockForm(product.id);
-    const token = localStorage.getItem('token');
-    const res = await fetch(`http://localhost:8000/inventory/products/${product.id}/batches`, { headers: { 'Authorization': `Bearer ${token}` } });
-    if (res.ok) setProductBatches(await res.json());
+    const res = await api.get(`/inventory/products/${product.id}/batches`);
+    if (res.status < 300) setProductBatches(res.data);
   };
 
   const handleEditProduct = (product) => {
@@ -278,33 +327,33 @@ function AdminInventory() {
       unit_of_measure: product.unit_of_measure,
       keywords: product.keywords || '',
       description: product.description || '',    // restore existing description
+      image_url: product.image_url || null,
     });
     setProductImagePreview(product.image_url);
     setEditingProductId(product.id);
     setShowProductForm(true);
-    window.scrollTo(0, 0);
   };
 
   const handleOpenBatchManager = async (product) => {
     setSelectedProduct(product);
-    const token = localStorage.getItem('token');
-    const res = await fetch(`http://localhost:8000/inventory/products/${product.id}/batches`, { headers: { 'Authorization': `Bearer ${token}` } });
-    if (res.ok) setProductBatches(await res.json());
+    const res = await api.get(`/inventory/products/${product.id}/batches`);
+    if (res.status < 300) setProductBatches(res.data);
   };
 
   const handleSaveBatchEdit = async (batchId) => {
-    const token = localStorage.getItem('token');
-    const res = await fetch(`http://localhost:8000/inventory/batches/${batchId}`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-      body: JSON.stringify({ buying_price: parseFloat(batchEditData.buying_price), retail_price: parseFloat(batchEditData.retail_price), current_quantity: parseFloat(batchEditData.current_quantity) })
+    if (parseFloat(batchEditData.current_quantity) < 0 || parseFloat(batchEditData.buying_price) < 0 || parseFloat(batchEditData.retail_price) < 0) {
+      alert("Values cannot be negative.");
+      return;
+    }
+    const res = await api.put(`/inventory/batches/${batchId}`, {
+      buying_price: parseFloat(batchEditData.buying_price), retail_price: parseFloat(batchEditData.retail_price), current_quantity: parseFloat(batchEditData.current_quantity)
     });
-    if (res.ok) { setEditingBatchId(null); handleOpenBatchManager(selectedProduct); fetchData(); } else { alert('Failed to update batch'); }
+    if (res.status < 300) { setEditingBatchId(null); handleOpenBatchManager(selectedProduct); fetchData(); } else { alert('Failed to update batch'); }
   };
 
   const handleViewBatchHistory = async (batchId) => {
-    const token = localStorage.getItem('token');
-    const res = await fetch(`http://localhost:8000/inventory/batches/${batchId}/history`, { headers: { 'Authorization': `Bearer ${token}` } });
-    if (res.ok) { setBatchHistoryLog(await res.json()); setShowBatchHistoryModal(true); }
+    const res = await api.get(`/inventory/batches/${batchId}/history`);
+    if (res.status < 300) { setBatchHistoryLog(res.data); setShowBatchHistoryModal(true); }
   };
 
   return (
@@ -313,65 +362,91 @@ function AdminInventory() {
         <h2 className="text-title" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <Package color="var(--color-primary)" /> Inventory Management
         </h2>
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <button onClick={() => setShowCategoryForm(!showCategoryForm)} className={`btn ${showCategoryForm ? 'btn-secondary' : ''}`} style={{ backgroundColor: showCategoryForm ? 'var(--color-danger)' : 'var(--color-warning)', color: 'white' }}>
-            {showCategoryForm ? "Cancel Category" : <><Tag size={16} /> Add Category</>}
+        <div style={{ display: 'flex', gap: '10px', flexShrink: 0 }}>
+          <button onClick={() => setShowCategoryForm(true)} className="btn" style={{ backgroundColor: 'var(--color-warning)', color: 'white', padding: '9px 18px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+            <Tag size={16} /> Add Category
           </button>
-          <button onClick={() => {setShowProductForm(!showProductForm); setEditingProductId(null); setProductData(initialProductState); setProductImagePreview(null); setSuggestedKeywords([]);}} className={`btn ${showProductForm ? 'btn-secondary' : 'btn-primary'}`} style={{ backgroundColor: showProductForm ? 'var(--color-danger)' : '', color: 'white' }}>
-            {showProductForm ? "Cancel Product" : <><Plus size={16} /> Add Product</>}
+          <button onClick={() => {setShowProductForm(true); setEditingProductId(null); setProductData(initialProductState); setProductImageFile(null); setProductImagePreview(null); setSuggestedKeywords([]);}} className="btn btn-primary" style={{ color: 'white', padding: '9px 18px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+            <Plus size={16} /> Add Product
           </button>
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: '15px', marginBottom: '20px', flexWrap: 'wrap' }}>
-        <input type="text" placeholder="Search product name or SKU..." className="input-field" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} style={{ width: '250px', margin: 0 }} />
-        <select className="input-field" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} style={{ width: '200px', margin: 0 }}>
+      <div className="admin-filter-container">
+        <div className="admin-filter-search">
+          <Search size={16} />
+          <input 
+            type="text" 
+            placeholder="Search product name or SKU..." 
+            value={searchQuery} 
+            onChange={e => setSearchQuery(e.target.value)} 
+          />
+        </div>
+        <select className="admin-filter-select" value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)} style={{ width: '200px' }}>
           <option value="All">All Categories</option>
           {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
         </select>
-        <select className="input-field" value={sortField} onChange={e => setSortField(e.target.value)} style={{ width: '180px', margin: 0 }}>
+        <select className="admin-filter-select" value={sortField} onChange={e => setSortField(e.target.value)} style={{ width: '180px' }}>
           <option value="name">Sort by Name</option>
           <option value="price">Sort by Retail Price</option>
           <option value="stock">Sort by Stock Level</option>
           <option value="profit">Sort by Profit</option>
         </select>
-        <select className="input-field" value={sortOrder} onChange={e => setSortOrder(e.target.value)} style={{ width: '150px', margin: 0 }}>
+        <select className="admin-filter-select" value={sortOrder} onChange={e => setSortOrder(e.target.value)} style={{ width: '150px' }}>
           <option value="asc">Ascending</option>
           <option value="desc">Descending</option>
         </select>
       </div>
 
       {showCategoryForm && (
-        <div className="card" style={{ marginBottom: '20px', border: '1px solid var(--color-warning)' }}>
-          <h3 style={{ marginTop: 0, color: 'var(--color-warning)', display: 'flex', alignItems: 'center', gap: '8px' }}><Tag size={20} /> Create New Category</h3>
-          <form onSubmit={handleAddCategory} style={{ display: 'flex', gap: '15px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <input type="text" className="input-field" placeholder="Category Name" required value={categoryData.name || ''} onChange={e => setCategoryData({...categoryData, name: e.target.value})} style={{ flex: 1 }} />
-            <input type="text" className="input-field" placeholder="Description (Optional)" value={categoryData.description || ''} onChange={e => setCategoryData({...categoryData, description: e.target.value})} style={{ flex: 2 }} />
-            <input type="number" step="0.01" className="input-field" placeholder="Discount %" value={categoryData.discount_percentage || ''} onChange={e => setCategoryData({...categoryData, discount_percentage: parseFloat(e.target.value)})} style={{ width: '120px' }} title="Apply a global discount to this category" />
-            <button type="submit" className="btn" style={{ backgroundColor: 'var(--color-warning)', color: 'white' }}>Save Category</button>
+        <AdminModal
+          onClose={() => setShowCategoryForm(false)}
+          title="Create New Category"
+          subtitle="Add a new grouping for products in the storefront."
+          icon={<Tag size={20} />}
+          size="sm"
+        >
+          <form onSubmit={handleAddCategory} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+            <input type="text" className="input-field" placeholder="Category Name" required value={categoryData.name || ''} onChange={e => setCategoryData({...categoryData, name: e.target.value})} />
+            <input type="text" className="input-field" placeholder="Description (Optional)" value={categoryData.description || ''} onChange={e => setCategoryData({...categoryData, description: e.target.value})} />
+            <input type="number" min="0" max="100" step="0.01" className="input-field" placeholder="Discount %" value={categoryData.discount_percentage || ''} onChange={e => setCategoryData({...categoryData, discount_percentage: e.target.value})} title="Apply a global discount to this category" />
+            <div className="admin-modal-actions">
+              <button type="button" onClick={() => setShowCategoryForm(false)} className="btn btn-secondary" style={{ padding: '10px 18px' }}>Cancel</button>
+              <button type="submit" className="btn" style={{ padding: '10px 18px', backgroundColor: 'var(--color-warning)', color: 'white' }}>Save Category</button>
+            </div>
           </form>
-        </div>
+        </AdminModal>
       )}
 
       {showProductForm && (
-        <div className="card" style={{ marginBottom: '20px', borderTop: editingProductId ? '4px solid var(--color-warning)' : '4px solid var(--color-primary)' }}>
-          <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--text-main)' }}>
-            {editingProductId ? <><Edit size={20} /> Edit Product Details</> : <><Plus size={20} /> Create New Product</>}
-          </h3>
-          
+        <AdminModal
+          onClose={() => setShowProductForm(false)}
+          title={editingProductId ? 'Edit Product Details' : 'Create New Product'}
+          subtitle="Product details and the selected image are saved together."
+          icon={editingProductId ? <Edit size={20} /> : <Plus size={20} />}
+          size="xl"
+        >
           <form onSubmit={handleSaveProduct} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
-              <div onDragOver={(e) => handleDragOver(e, 'product')} onDragLeave={(e) => handleDragLeave(e, 'product')} onDrop={(e) => handleDrop(e, 'product')} onClick={() => productFileInputRef.current?.click()} style={{ width: '120px', height: '120px', backgroundColor: dragActive.product ? 'var(--bg-secondary)' : 'var(--bg-muted)', borderRadius: 'var(--radius-md)', display: 'flex', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', border: dragActive.product ? '2px dashed var(--color-info)' : '2px dashed var(--border-light)', cursor: 'pointer', flexShrink: 0, transition: 'all 0.2s ease' }} title="Click to browse or drag an image here">
-                {productImagePreview ? <img src={productImagePreview} alt="Preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <ImageIcon size={32} color={dragActive.product ? "var(--color-info)" : "var(--text-light)"} />}
+            <div className="admin-image-form-row">
+              <div style={{ width: '140px', flexShrink: 0, textAlign: 'center' }}>
+                <button type="button" onDragOver={(e) => handleDragOver(e, 'product')} onDragLeave={(e) => handleDragLeave(e, 'product')} onDrop={(e) => handleDrop(e, 'product')} onClick={() => productFileInputRef.current?.click()} style={{ width: '120px', height: '120px', padding: 0, backgroundColor: dragActive.product ? 'var(--bg-secondary)' : 'var(--bg-muted)', borderRadius: 'var(--radius-md)', display: 'inline-flex', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', border: dragActive.product ? '2px dashed var(--color-info)' : '2px dashed var(--border-light)', cursor: 'pointer', transition: 'all 0.2s ease' }} title="Click to browse or drag an image here">
+                  {productImagePreview ? <img src={productImagePreview} alt="Selected product" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <ImageIcon size={32} color={dragActive.product ? "var(--color-info)" : "var(--text-light)"} />}
+                </button>
+                <small style={{ display: 'block', marginTop: '6px', color: 'var(--text-muted)' }}>JPEG, PNG, GIF or WebP · max 5 MB</small>
+                {productImagePreview && (
+                  <button type="button" onClick={() => { if (productImagePreview.startsWith('blob:')) URL.revokeObjectURL(productImagePreview); setProductImageFile(null); setProductImagePreview(null); setProductData({...productData, image_url: null}); }} style={{ marginTop: '5px', border: 0, background: 'none', color: 'var(--color-danger)', cursor: 'pointer', fontSize: '12px' }}>
+                    Remove image
+                  </button>
+                )}
               </div>
-              <input ref={productFileInputRef} type="file" accept="image/*" onChange={(e) => handleFileSelect(e, 'product')} style={{ display: 'none' }} />
+              <input ref={productFileInputRef} type="file" accept="image/jpeg,image/png,image/gif,image/webp" onChange={(e) => handleFileSelect(e, 'product')} style={{ display: 'none' }} />
               
               <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '15px' }}>
-                <div style={{ display: 'flex', gap: '15px' }}>
+                <div className="admin-form-grid">
                   <input type="text" className="input-field" placeholder="Product Name" required value={productData.product_name} onChange={e => setProductData({...productData, product_name: e.target.value})} style={{ flex: 2 }} />
                   <input type="text" className="input-field" placeholder="SKU (Leave blank to auto-generate)" value={productData.sku} onChange={e => setProductData({...productData, sku: e.target.value})} style={{ flex: 1 }} disabled={editingProductId} />
                 </div>
-                <div style={{ display: 'flex', gap: '15px' }}>
+                <div className="admin-form-grid">
                   <select className="input-field" required value={productData.supplier_id} onChange={e => setProductData({...productData, supplier_id: parseInt(e.target.value)})} style={{ flex: 1 }}>
                     <option value="" disabled>Select Supplier...</option>
                     {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
@@ -428,20 +503,26 @@ function AdminInventory() {
               )}
             </div>
             
-            <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-end', backgroundColor: editingProductId ? 'var(--color-warning)' : 'var(--color-primary)' }}>
-              {editingProductId ? "Save Changes" : "Save Product"}
-            </button>
+            <div className="admin-modal-actions">
+              <button type="button" onClick={() => setShowProductForm(false)} className="btn btn-secondary" style={{ padding: '10px 18px' }}>Cancel</button>
+              <button type="submit" disabled={isSavingProduct} className="btn btn-primary" style={{ padding: '10px 18px', backgroundColor: editingProductId ? 'var(--color-warning)' : 'var(--color-primary)' }}>
+                {isSavingProduct ? 'Uploading & saving...' : editingProductId ? 'Save Changes' : 'Save Product'}
+              </button>
+            </div>
           </form>
-        </div>
+        </AdminModal>
       )}
 
 {/* --- RECEIVE STOCK FORM --- */}
       {showStockForm && (
-        <div className="card" style={{ marginBottom: '20px', border: '1px solid var(--color-warning)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-            <h3 style={{ margin: 0, color: 'var(--color-warning)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Layers size={20} /> Receive New Stock Batch
-            </h3>
+        <AdminModal
+          onClose={() => { setShowStockForm(null); setStockData(initialStockState); setBatchImageFile(null); setBatchImagePreview(null); }}
+          title="Receive New Stock Batch"
+          subtitle={products.find(p => p.id === showStockForm)?.product_name || 'Add inventory'}
+          icon={<Layers size={20} />}
+          size="xl"
+        >
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '20px' }}>
             {productBatches.length > 0 && (
               <select className="input-field" onChange={(e) => handleCloneBatch(e.target.value)} style={{ width: 'auto', padding: '8px' }}>
                 <option value="">-- Copy Pricing from Existing Batch --</option>
@@ -453,40 +534,45 @@ function AdminInventory() {
           </div>
 
           <form onSubmit={handleAddStock} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
-              <div onDragOver={(e) => handleDragOver(e, 'batch')} onDragLeave={(e) => handleDragLeave(e, 'batch')} onDrop={(e) => handleDrop(e, 'batch')} onClick={() => batchFileInputRef.current?.click()} style={{ width: '100px', height: '100px', backgroundColor: dragActive.batch ? 'var(--bg-secondary)' : 'var(--bg-muted)', borderRadius: 'var(--radius-md)', display: 'flex', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', border: dragActive.batch ? '2px dashed var(--color-warning)' : '2px dashed var(--border-light)', cursor: 'pointer', flexShrink: 0, transition: 'all 0.2s ease' }}>
-                {batchImagePreview ? <img src={batchImagePreview} alt="Preview" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <ImageIcon size={28} color={dragActive.batch ? "var(--color-warning)" : "var(--text-light)"} />}
+            <div className="admin-image-form-row">
+              <div style={{ width: '120px', flexShrink: 0, textAlign: 'center' }}>
+                <button type="button" onDragOver={(e) => handleDragOver(e, 'batch')} onDragLeave={(e) => handleDragLeave(e, 'batch')} onDrop={(e) => handleDrop(e, 'batch')} onClick={() => batchFileInputRef.current?.click()} style={{ width: '100px', height: '100px', padding: 0, backgroundColor: dragActive.batch ? 'var(--bg-secondary)' : 'var(--bg-muted)', borderRadius: 'var(--radius-md)', display: 'inline-flex', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', border: dragActive.batch ? '2px dashed var(--color-warning)' : '2px dashed var(--border-light)', cursor: 'pointer', transition: 'all 0.2s ease' }}>
+                  {batchImagePreview ? <img src={batchImagePreview} alt="Selected stock batch" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <ImageIcon size={28} color={dragActive.batch ? "var(--color-warning)" : "var(--text-light)"} />}
+                </button>
+                <small style={{ display: 'block', marginTop: '6px', color: 'var(--text-muted)' }}>Optional batch image</small>
               </div>
-              <input ref={batchFileInputRef} type="file" accept="image/*" onChange={(e) => handleFileSelect(e, 'batch')} style={{ display: 'none' }} />
+              <input ref={batchFileInputRef} type="file" accept="image/jpeg,image/png,image/gif,image/webp" onChange={(e) => handleFileSelect(e, 'batch')} style={{ display: 'none' }} />
               
-              <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px' }}>
+              <div className="admin-form-grid admin-form-grid--3" style={{ flex: 1 }}>
                 <input type="text" className="input-field" placeholder="Batch No. (e.g. BATCH-01)" required value={stockData.batch_number} onChange={e => setStockData({...stockData, batch_number: e.target.value})} />
-                <input type="number" step="0.01" className="input-field" placeholder="Quantity Received" required value={stockData.current_quantity} onChange={e => setStockData({...stockData, current_quantity: e.target.value})} />
+                <input type="number" step="0.01" min="0" className="input-field" placeholder="Quantity Received" required value={stockData.current_quantity} onChange={e => setStockData({...stockData, current_quantity: e.target.value})} />
                 
                 {products.find(p => p.id === showStockForm)?.unit_of_measure === 'Units' ? (
-                  <input type="number" step="0.001" className="input-field" placeholder="Weight per Unit (KG)" required value={stockData.unit_weight_kg} onChange={e => setStockData({...stockData, unit_weight_kg: e.target.value})} style={{ border: '1px solid var(--color-warning)', backgroundColor: '#fffaf0' }} title="Required for delivery fee calculations" />
+                  <input type="number" step="0.001" min="0" className="input-field" placeholder="Weight per Unit (KG)" required value={stockData.unit_weight_kg} onChange={e => setStockData({...stockData, unit_weight_kg: e.target.value})} style={{ border: '1px solid var(--color-warning)', backgroundColor: '#fffaf0' }} title="Required for delivery fee calculations" />
                 ) : <div />}
 
-                <input type="number" step="0.01" className="input-field" placeholder="Cost Price (Rs.)" required value={stockData.buying_price} onChange={e => setStockData({...stockData, buying_price: e.target.value})} />
-                <input type="number" step="0.01" className="input-field" placeholder="Retail Price (Rs.)" required value={stockData.retail_price} onChange={e => setStockData({...stockData, retail_price: e.target.value})} />
+                <input type="number" step="0.01" min="0" className="input-field" placeholder="Cost Price (Rs.)" required value={stockData.buying_price} onChange={e => setStockData({...stockData, buying_price: e.target.value})} />
+                <input type="number" step="0.01" min="0" className="input-field" placeholder="Retail Price (Rs.)" required value={stockData.retail_price} onChange={e => setStockData({...stockData, retail_price: e.target.value})} />
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '15px', backgroundColor: 'var(--bg-muted)', padding: '15px', borderRadius: 'var(--radius-md)' }}>
+            <div className="admin-form-grid" style={{ backgroundColor: 'var(--bg-muted)', padding: '15px', borderRadius: 'var(--radius-md)' }}>
               <label style={{ flex: 1, fontSize: '13px', color: 'var(--text-main)', fontWeight: 'bold' }}>Manufacture Date
                 <input type="date" className="input-field" value={stockData.manufacture_date} onChange={e => setStockData({...stockData, manufacture_date: e.target.value})} style={{ marginTop: '5px' }} />
               </label>
               <label style={{ flex: 1, fontSize: '13px', color: 'var(--text-main)', fontWeight: 'bold' }}>Expiry Date
-                <input type="date" className="input-field" required value={stockData.expiry_date} onChange={e => setStockData({...stockData, expiry_date: e.target.value})} style={{ marginTop: '5px', border: '1px solid var(--color-danger)' }} />
+                <input type="date" className="input-field" required min={stockData.manufacture_date || undefined} value={stockData.expiry_date} onChange={e => setStockData({...stockData, expiry_date: e.target.value})} style={{ marginTop: '5px', border: '1px solid var(--color-danger)' }} />
               </label>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-              <button type="button" onClick={() => { setShowStockForm(null); setStockData(initialStockState); }} className="btn btn-secondary">Cancel</button>
-              <button type="submit" className="btn btn-primary">Add Inventory to DB</button>
+            <div className="admin-modal-actions">
+              <button type="button" onClick={() => { setShowStockForm(null); setStockData(initialStockState); setBatchImageFile(null); setBatchImagePreview(null); }} className="btn btn-secondary" style={{ padding: '10px 18px' }}>Cancel</button>
+              <button type="submit" disabled={isSavingStock} className="btn btn-primary" style={{ padding: '10px 18px' }}>
+                {isSavingStock ? 'Uploading & saving...' : 'Add Inventory to DB'}
+              </button>
             </div>
           </form>
-        </div>
+        </AdminModal>
       )}
 
       {/* MAIN INVENTORY TABLE */}
@@ -510,7 +596,7 @@ function AdminInventory() {
               const estTotalProfit = profitPerUnit * item.current_quantity;
 
               return (
-                <tr key={item.id} style={{ borderBottom: '1px solid var(--border-light)' }}>
+                <tr key={item.id} style={{ borderBottom: '1px solid var(--border-light)', backgroundColor: item.has_batch === false ? '#fffbeb' : 'transparent' }}>
                   <td style={{ padding: '15px', fontWeight: 'bold', color: 'var(--text-main)', fontSize: '14px' }}>{item.sku}</td>
                   <td style={{ padding: '15px', fontWeight: 'bold', color: 'var(--text-main)', display: 'flex', alignItems: 'center', gap: '10px' }}>
                     {item.image_url ? <img src={item.image_url} alt="Product" style={{ width: '30px', height: '30px', borderRadius: '4px', objectFit: 'cover' }} /> : <div style={{ width: '30px', height: '30px', backgroundColor: 'var(--bg-muted)', borderRadius: '4px' }}></div>}
@@ -541,7 +627,7 @@ function AdminInventory() {
       {/* BATCH MANAGER MODAL */}
       {selectedProduct && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 900 }}>
-          <div className="card" style={{ width: '800px', maxHeight: '80vh', overflowY: 'auto' }}>
+          <div className="card" style={{ width: '800px', maxHeight: '80vh', overflowY: 'auto', padding: '30px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '2px solid var(--border-light)', paddingBottom: '10px' }}>
               <h3 className="text-title">Stock Batches: {selectedProduct.product_name}</h3>
               <button onClick={() => {setSelectedProduct(null); setEditingBatchId(null);}} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-light)' }}><X size={20}/></button>
@@ -567,9 +653,9 @@ function AdminInventory() {
                       
                       {editingBatchId === batch.id ? (
                         <>
-                          <td style={{ padding: '10px' }}><input type="number" step="0.01" className="input-field" value={batchEditData.buying_price} onChange={e => setBatchEditData({...batchEditData, buying_price: e.target.value})} style={{ width: '80px', padding: '5px' }} /></td>
-                          <td style={{ padding: '10px' }}><input type="number" step="0.01" className="input-field" value={batchEditData.retail_price} onChange={e => setBatchEditData({...batchEditData, retail_price: e.target.value})} style={{ width: '80px', padding: '5px' }} /></td>
-                          <td style={{ padding: '10px' }}><input type="number" step="0.01" className="input-field" value={batchEditData.current_quantity} onChange={e => setBatchEditData({...batchEditData, current_quantity: e.target.value})} style={{ width: '60px', padding: '5px' }} /></td>
+                          <td style={{ padding: '10px' }}><input type="number" step="0.01" min="0" className="input-field" value={batchEditData.buying_price} onChange={e => setBatchEditData({...batchEditData, buying_price: e.target.value})} style={{ width: '80px', padding: '5px' }} /></td>
+                          <td style={{ padding: '10px' }}><input type="number" step="0.01" min="0" className="input-field" value={batchEditData.retail_price} onChange={e => setBatchEditData({...batchEditData, retail_price: e.target.value})} style={{ width: '80px', padding: '5px' }} /></td>
+                          <td style={{ padding: '10px' }}><input type="number" step="0.01" min="0" className="input-field" value={batchEditData.current_quantity} onChange={e => setBatchEditData({...batchEditData, current_quantity: e.target.value})} style={{ width: '60px', padding: '5px' }} /></td>
                           <td style={{ padding: '10px', display: 'flex', gap: '5px' }}>
                             <button onClick={() => handleSaveBatchEdit(batch.id)} className="btn btn-primary" style={{ padding: '5px 10px', fontSize: '12px' }}>Save</button>
                             <button onClick={() => setEditingBatchId(null)} className="btn btn-secondary" style={{ padding: '5px 10px', fontSize: '12px' }}>Cancel</button>
@@ -598,7 +684,7 @@ function AdminInventory() {
       {/* BATCH AUDIT LOG MODAL */}
       {showBatchHistoryModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div className="card" style={{ width: '500px', maxHeight: '80vh', overflowY: 'auto' }}>
+          <div className="card" style={{ width: '500px', maxHeight: '80vh', overflowY: 'auto', padding: '30px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', borderBottom: '1px solid var(--border-light)', paddingBottom: '10px' }}>
               <h3 className="text-title">Price / Quantity Audit Log</h3>
               <button onClick={() => setShowBatchHistoryModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-light)' }}><X size={20}/></button>
@@ -608,19 +694,14 @@ function AdminInventory() {
               <p style={{ color: 'var(--text-light)', textAlign: 'center' }}>No modifications have been made to this batch.</p>
             ) : (
               batchHistoryLog.map(log => {
-                const changes = JSON.parse(log.changes);
+                // changes is stored as a plain comma-separated string, not JSON
+                const changeText = typeof log.changes === 'string' ? log.changes : JSON.stringify(log.changes);
                 return (
                   <div key={log.id} style={{ marginBottom: '15px', padding: '10px', backgroundColor: 'var(--bg-muted)', borderRadius: 'var(--radius-md)', borderLeft: '4px solid var(--color-warning)' }}>
                     <p className="text-subtitle" style={{ margin: '0 0 8px 0', fontSize: '12px' }}>
                       <strong>Admin ID:</strong> {log.edited_by} • {new Date(log.timestamp).toLocaleString()}
                     </p>
-                    <ul style={{ margin: 0, paddingLeft: '20px', fontSize: '13px', color: 'var(--text-main)' }}>
-                      {Object.keys(changes).map(field => (
-                        <li key={field}>
-                          <strong>{field.replace('_', ' ')}:</strong> <span style={{ textDecoration: 'line-through', color: 'var(--color-danger)' }}>{changes[field].old}</span> ➔ <span style={{ color: 'var(--color-primary)', fontWeight: 'bold' }}>{changes[field].new}</span>
-                        </li>
-                      ))}
-                    </ul>
+                    <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-main)', whiteSpace: 'pre-wrap' }}>{changeText}</p>
                   </div>
                 );
               })
@@ -629,23 +710,6 @@ function AdminInventory() {
         </div>
       )}
 
-      {/* INTERACTIVE IMAGE CROP MODAL */}
-      {cropModalOpen && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.8)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 2000 }}>
-          <div className="card" style={{ width: '500px', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-            <h3 className="text-title" style={{ marginBottom: '20px' }}>Frame Your Image</h3>
-            <div style={{ width: '100%', maxHeight: '50vh', overflowY: 'auto', marginBottom: '20px', display: 'flex', justifyContent: 'center', backgroundColor: 'var(--bg-muted)', borderRadius: 'var(--radius-md)' }}>
-              <ReactCrop crop={crop} onChange={(_, percentCrop) => setCrop(percentCrop)} onComplete={(c) => setCompletedCrop(c)} aspect={1} circularCrop={false}>
-                <img ref={imgRef} src={imgSrc} alt="Crop preview" style={{ maxWidth: '100%' }} />
-              </ReactCrop>
-            </div>
-            <div style={{ display: 'flex', gap: '15px', width: '100%', justifyContent: 'flex-end' }}>
-              <button onClick={() => { setCropModalOpen(false); setImgSrc(''); }} className="btn btn-secondary">Cancel</button>
-              <button onClick={handleSaveCrop} className="btn btn-primary">Crop & Save</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

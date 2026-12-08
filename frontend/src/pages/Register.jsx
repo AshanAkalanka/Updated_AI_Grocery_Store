@@ -1,148 +1,353 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { UserPlus, Mail, Lock, User, CheckCircle } from 'lucide-react';
+import {
+  User, Mail, Lock, Eye, EyeOff,
+  CheckCircle, UserPlus, ShoppingBag,
+  Truck, Shield, Sparkles, ArrowRight
+} from 'lucide-react';
 import { GoogleLogin } from '@react-oauth/google';
+import { useAuth } from '../context/AuthContext';
+import api from '../api';
+import './Register.css';
 
 export default function Register() {
   const navigate = useNavigate();
-  const [form, setForm] = useState({ first_name: '', last_name: '', email: '', password: '', confirm_password: '' });
-  const [error, setError] = useState('');
+  const { login } = useAuth();
+  const [form, setForm] = useState({
+    first_name: '', last_name: '',
+    email: '', password: '', confirm_password: ''
+  });
+  const [error, setError]     = useState('');
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [showPwd, setShowPwd] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [focusedField, setFocusedField] = useState(null);
 
   const handle = (e) => setForm(f => ({ ...f, [e.target.name]: e.target.value }));
+
+  /* Password strength helpers */
+  const pwdChecks = {
+    length:    form.password.length >= 8,
+    uppercase: /[A-Z]/.test(form.password),
+    lowercase: /[a-z]/.test(form.password),
+    number:    /\d/.test(form.password),
+    special:   /[^A-Za-z0-9]/.test(form.password),
+  };
+  const strengthScore = Object.values(pwdChecks).filter(Boolean).length;
+  const strengthLabel = ['', 'Weak', 'Fair', 'Good', 'Strong', 'Very Strong'][strengthScore];
+  const strengthColor = ['', '#ef4444', '#f59e0b', '#eab308', '#22c55e', '#16a34a'][strengthScore];
 
   const submit = async (e) => {
     e.preventDefault();
     setError('');
     if (form.password !== form.confirm_password) { setError('Passwords do not match'); return; }
-    const pwdRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_\-+=\[\]{}|;':",./<>?`~])[A-Za-z\d!@#$%^&*()_\-+=\[\]{}|;':",./<>?`~]{8,}$/;
+    const pwdRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_\-+=[\]{}|;':",.//<>?`~])[A-Za-z\d!@#$%^&*()_\-+=[\]{}|;':",.//<>?`~]{8,}$/;
     if (!pwdRegex.test(form.password)) {
-      setError('Password must be at least 8 chars long and contain an uppercase, lowercase, number, and special character');
+      setError('Password must be at least 8 chars and contain uppercase, lowercase, number and special character');
       return;
     }
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:8000/users/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ first_name: form.first_name, last_name: form.last_name, email: form.email, password: form.password, role: 'customer' }),
+      await api.post('/users/register', {
+        first_name: form.first_name,
+        last_name:  form.last_name,
+        email:      form.email,
+        password:   form.password,
       });
-      if (res.ok) {
-        setSuccess(true);
-        setTimeout(() => navigate('/login'), 2500);
-      } else {
-        const err = await res.json();
-        setError(err.detail || 'Registration failed');
-      }
-    } catch { setError('Network error. Please try again.'); }
-    finally { setLoading(false); }
+      setSuccess(true);
+      setTimeout(() => navigate('/login'), 2500);
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Registration failed. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleGoogleSuccess = async (credentialResponse) => {
     try {
-      const res = await fetch('http://localhost:8000/users/google-login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ credential: credentialResponse.credential }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        localStorage.setItem('token', data.access_token);
-        localStorage.setItem('role', data.role);
-        localStorage.setItem('isActive', String(data.is_active));
-        localStorage.setItem('user_id', String(data.user.id));
-        setSuccess(true);
-        setTimeout(() => {
-            window.location.href = data.role === 'admin' ? '/admin' : '/';
-        }, 1500);
-      } else {
-        setError(data.detail || 'Google Login failed');
-      }
-    } catch {
-      setError('Connection error. Please check if the server is running.');
+      const res  = await api.post('/users/google-login', { credential: credentialResponse.credential });
+      const data = res.data;
+      login(data.access_token, { ...data.user, role: data.role, is_active: data.is_active });
+      navigate('/');
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Google Login failed');
     }
   };
 
+  /* ── Success screen ── */
   if (success) return (
-    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '80vh' }}>
-      <div style={{ textAlign: 'center', backgroundColor: 'white', padding: '50px', borderRadius: '16px', boxShadow: '0 4px 30px rgba(0,0,0,0.08)' }}>
-        <CheckCircle size={60} color="var(--color-primary)" style={{ marginBottom: '20px' }} />
-        <h2 style={{ fontSize: '22px', fontWeight: '700', color: 'var(--text-main)', marginBottom: '8px' }}>Account Created!</h2>
-        <p style={{ color: 'var(--text-muted)' }}>Redirecting you to login...</p>
+    <div className="register-root">
+      <div className="register-success">
+        <div className="register-success-icon">
+          <CheckCircle size={48} color="#16a34a" />
+        </div>
+        <h2 className="register-success-title">You're all set! 🎉</h2>
+        <p className="register-success-sub">Your account has been created. Redirecting you to sign in…</p>
+        <div className="register-success-bar">
+          <div className="register-success-bar-fill" />
+        </div>
       </div>
     </div>
   );
 
-  const inputStyle = { width: '100%', padding: '12px 14px 12px 40px', border: '1.5px solid var(--border-light)', borderRadius: '8px', fontSize: '14px', color: 'var(--text-main)', outline: 'none', backgroundColor: '#fafafa', fontFamily: 'inherit', boxSizing: 'border-box' };
-
   return (
-    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '80vh', padding: '30px 20px' }}>
-      <div style={{ width: '100%', maxWidth: '440px' }}>
-        <div style={{ backgroundColor: 'white', borderRadius: '16px', boxShadow: '0 4px 30px rgba(0,0,0,0.08)', padding: '40px' }}>
-          <div style={{ textAlign: 'center', marginBottom: '28px' }}>
-            <div style={{ width: '52px', height: '52px', backgroundColor: 'var(--color-primary)', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 14px' }}>
-              <UserPlus size={26} color="white" />
+    <div className="register-root">
+
+      {/* ── Left hero panel ── */}
+      <div className="register-hero">
+        <div className="register-hero-blobs">
+          <div className="reg-blob reg-blob-1" />
+          <div className="reg-blob reg-blob-2" />
+          <div className="reg-blob reg-blob-3" />
+        </div>
+
+        <div className="register-hero-content">
+          {/* Brand */}
+          <div className="register-brand">
+            <div className="register-brand-icon">
+              <img src="/logo.png" alt="FreshCart logo" className="register-brand-logo" />
             </div>
-            <h1 style={{ fontSize: '22px', fontWeight: '700', color: 'var(--text-main)', marginBottom: '6px' }}>Create Account</h1>
-            <p style={{ color: 'var(--text-muted)', fontSize: '14px' }}>Join Ransara Fresh today</p>
+            <span className="register-brand-name">FreshCart</span>
           </div>
 
+          <h1 className="register-hero-headline">
+            Your fresh start<br />begins here 🛒
+          </h1>
+          <p className="register-hero-sub">
+            Create your free account and enjoy AI-powered shopping, exclusive deals, and same-day delivery.
+          </p>
+
+          {/* Perks */}
+          <div className="register-perks">
+            {[
+              { icon: <Truck size={18} />,     title: 'Free Same-Day Delivery',   desc: 'On orders over $30' },
+              { icon: <Sparkles size={18} />,  title: 'AI-Powered Picks',         desc: 'Tailored just for you' },
+              { icon: <Shield size={18} />,    title: 'Secure & Private',         desc: 'Your data stays yours' },
+            ].map(({ icon, title, desc }) => (
+              <div className="register-perk" key={title}>
+                <div className="register-perk-icon">{icon}</div>
+                <div>
+                  <p className="register-perk-title">{title}</p>
+                  <p className="register-perk-desc">{desc}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Stats row */}
+          <div className="register-stats">
+            {[
+              { value: '10K+', label: 'Happy customers' },
+              { value: '500+', label: 'Fresh products' },
+              { value: '4.9★', label: 'App rating' },
+            ].map(({ value, label }) => (
+              <div className="register-stat" key={label}>
+                <span className="register-stat-value">{value}</span>
+                <span className="register-stat-label">{label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Right form panel ── */}
+      <div className="register-form-panel">
+        <div className="register-form-inner animate-fade-in">
+
+          {/* Header */}
+          <div className="register-form-header">
+            <div className="register-form-badge">
+              <UserPlus size={12} />
+              New account
+            </div>
+            <h2 className="register-form-title">Create your account</h2>
+            <p className="register-form-subtitle">It's free and takes less than a minute</p>
+          </div>
+
+          {/* Error */}
           {error && (
-            <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', padding: '12px', borderRadius: '8px', fontSize: '13px', marginBottom: '16px' }}>
+            <div className="register-error" role="alert">
+              <span className="register-error-icon">⚠</span>
               {error}
             </div>
           )}
 
-          <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-              {[['first_name', 'First Name'], ['last_name', 'Last Name']].map(([name, label]) => (
-                <div key={name} style={{ position: 'relative' }}>
-                  <User size={15} color="var(--text-light)" style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
-                  <input style={inputStyle} name={name} placeholder={label} value={form[name]} onChange={handle} required />
+          <form onSubmit={submit} className="register-form" noValidate>
+
+            {/* Name row */}
+            <div className="register-name-row">
+              {[['first_name', 'First name'], ['last_name', 'Last name']].map(([name, label]) => (
+                <div
+                  key={name}
+                  className={`register-field ${focusedField === name ? 'register-field--focused' : ''} ${form[name] ? 'register-field--filled' : ''}`}
+                >
+                  <label className="register-label" htmlFor={`reg-${name}`}>{label}</label>
+                  <div className="register-input-wrap">
+                    <span className="register-input-icon"><User size={15} /></span>
+                    <input
+                      id={`reg-${name}`}
+                      name={name}
+                      className="register-input"
+                      placeholder={label}
+                      value={form[name]}
+                      onChange={handle}
+                      onFocus={() => setFocusedField(name)}
+                      onBlur={() => setFocusedField(null)}
+                      required
+                    />
+                  </div>
                 </div>
               ))}
             </div>
 
-            <div style={{ position: 'relative' }}>
-              <Mail size={15} color="var(--text-light)" style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
-              <input style={inputStyle} name="email" type="email" placeholder="Email address" value={form.email} onChange={handle} required />
+            {/* Email */}
+            <div className={`register-field ${focusedField === 'email' ? 'register-field--focused' : ''} ${form.email ? 'register-field--filled' : ''}`}>
+              <label className="register-label" htmlFor="reg-email">Email address</label>
+              <div className="register-input-wrap">
+                <span className="register-input-icon"><Mail size={15} /></span>
+                <input
+                  id="reg-email"
+                  name="email"
+                  type="email"
+                  className="register-input"
+                  placeholder="you@example.com"
+                  value={form.email}
+                  onChange={handle}
+                  onFocus={() => setFocusedField('email')}
+                  onBlur={() => setFocusedField(null)}
+                  required
+                  autoComplete="email"
+                />
+              </div>
             </div>
 
-            <div style={{ position: 'relative' }}>
-              <Lock size={15} color="var(--text-light)" style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
-              <input style={inputStyle} name="password" type="password" placeholder="Password (min. 6 characters)" value={form.password} onChange={handle} required />
+            {/* Password */}
+            <div className={`register-field ${focusedField === 'password' ? 'register-field--focused' : ''} ${form.password ? 'register-field--filled' : ''}`}>
+              <label className="register-label" htmlFor="reg-password">Password</label>
+              <div className="register-input-wrap">
+                <span className="register-input-icon"><Lock size={15} /></span>
+                <input
+                  id="reg-password"
+                  name="password"
+                  type={showPwd ? 'text' : 'password'}
+                  className="register-input"
+                  placeholder="Min. 8 characters"
+                  value={form.password}
+                  onChange={handle}
+                  onFocus={() => setFocusedField('password')}
+                  onBlur={() => setFocusedField(null)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="register-eye-btn"
+                  onClick={() => setShowPwd(v => !v)}
+                  aria-label={showPwd ? 'Hide password' : 'Show password'}
+                >
+                  {showPwd ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+
+              {/* Strength meter — shown only while typing */}
+              {form.password && (
+                <div className="register-strength">
+                  <div className="register-strength-bar">
+                    {[1,2,3,4,5].map(i => (
+                      <div
+                        key={i}
+                        className="register-strength-seg"
+                        style={{ background: i <= strengthScore ? strengthColor : '#e5e7eb' }}
+                      />
+                    ))}
+                  </div>
+                  <span className="register-strength-label" style={{ color: strengthColor }}>
+                    {strengthLabel}
+                  </span>
+                  <div className="register-pwd-checks">
+                    {[
+                      [pwdChecks.length,    '8+ characters'],
+                      [pwdChecks.uppercase, 'Uppercase'],
+                      [pwdChecks.lowercase, 'Lowercase'],
+                      [pwdChecks.number,    'Number'],
+                      [pwdChecks.special,   'Special char'],
+                    ].map(([ok, label]) => (
+                      <span key={label} className={`register-pwd-check ${ok ? 'register-pwd-check--ok' : ''}`}>
+                        {ok ? <CheckCircle size={11} /> : <span className="check-dot" />}
+                        {label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
-            <div style={{ position: 'relative' }}>
-              <Lock size={15} color="var(--text-light)" style={{ position: 'absolute', left: '13px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
-              <input style={inputStyle} name="confirm_password" type="password" placeholder="Confirm password" value={form.confirm_password} onChange={handle} required />
+            {/* Confirm Password */}
+            <div className={`register-field ${focusedField === 'confirm_password' ? 'register-field--focused' : ''} ${form.confirm_password ? 'register-field--filled' : ''}`}>
+              <label className="register-label" htmlFor="reg-confirm">Confirm password</label>
+              <div className="register-input-wrap">
+                <span className="register-input-icon"><Lock size={15} /></span>
+                <input
+                  id="reg-confirm"
+                  name="confirm_password"
+                  type={showConfirm ? 'text' : 'password'}
+                  className="register-input"
+                  placeholder="Re-enter your password"
+                  value={form.confirm_password}
+                  onChange={handle}
+                  onFocus={() => setFocusedField('confirm_password')}
+                  onBlur={() => setFocusedField(null)}
+                  required
+                />
+                <button
+                  type="button"
+                  className="register-eye-btn"
+                  onClick={() => setShowConfirm(v => !v)}
+                  aria-label={showConfirm ? 'Hide password' : 'Show password'}
+                >
+                  {showConfirm ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+              {/* Match indicator */}
+              {form.confirm_password && (
+                <p className={`register-match ${form.password === form.confirm_password ? 'register-match--ok' : 'register-match--err'}`}>
+                  {form.password === form.confirm_password ? '✓ Passwords match' : '✗ Passwords do not match'}
+                </p>
+              )}
             </div>
 
-            <button type="submit" disabled={loading} className="btn btn-primary" style={{ width: '100%', padding: '13px', fontSize: '15px', borderRadius: '8px', marginTop: '4px', opacity: loading ? 0.7 : 1 }}>
-              {loading ? 'Creating Account...' : 'Create Account'}
+            {/* Submit */}
+            <button
+              type="submit"
+              id="register-submit-btn"
+              disabled={loading}
+              className={`register-btn-submit ${loading ? 'register-btn-submit--loading' : ''}`}
+            >
+              {loading ? (
+                <><span className="register-spinner" /> Creating account…</>
+              ) : (
+                <>Create Account <ArrowRight size={16} /></>
+              )}
             </button>
           </form>
 
-          <div style={{ display: 'flex', alignItems: 'center', margin: '20px 0' }}>
-            <div style={{ flex: 1, height: '1px', backgroundColor: 'var(--border-light)' }}></div>
-            <span style={{ margin: '0 10px', fontSize: '12px', color: 'var(--text-light)', fontWeight: '600' }}>OR</span>
-            <div style={{ flex: 1, height: '1px', backgroundColor: 'var(--border-light)' }}></div>
-          </div>
+          {/* Divider */}
+          <div className="register-divider"><span>or sign up with</span></div>
 
-          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '20px' }}>
+          {/* Google */}
+          <div className="register-google-wrap">
             <GoogleLogin
               onSuccess={handleGoogleSuccess}
-              onError={() => {
-                setError('Google Login Failed');
-              }}
+              onError={() => setError('Google Login Failed')}
             />
           </div>
 
-          <p style={{ textAlign: 'center', marginTop: '20px', fontSize: '14px', color: 'var(--text-muted)' }}>
-            Already have an account?{' '}
-            <Link to="/login" style={{ color: 'var(--color-primary)', fontWeight: '600', textDecoration: 'none' }}>Sign in</Link>
-          </p>
+          {/* Footer */}
+          <div className="register-form-footer">
+            <p>Already have an account? <Link to="/login" className="register-link">Sign in</Link></p>
+            <Link to="/" className="register-guest-link">Continue as guest →</Link>
+          </div>
+
         </div>
       </div>
     </div>

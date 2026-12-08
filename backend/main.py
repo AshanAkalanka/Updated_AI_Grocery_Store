@@ -1,10 +1,16 @@
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect, Query
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import engine, get_db, Base
 import os
 from passlib.context import CryptContext
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 
 # Import your routers and models
@@ -18,20 +24,40 @@ from routers.feedback_router import router as feedback_router
 from routers.ml_router import router as ml_router
 from routers.recommendation_router import router as recommendation_router
 from routers.payment_router import router as payment_router
-from models import orders, chat, cart, feedback, feedback_product, inventory, suppliers, user
+from routers.contact_router import router as contact_router
+from websocket_manager import manager as ws_manager
+from models import orders, chat, cart, feedback, feedback_product, inventory, suppliers, user, contact
 
 # Create tables in the database
 Base.metadata.create_all(bind=engine)
 
 from fastapi.staticfiles import StaticFiles
 
-app = FastAPI(title="Ransara Supermarket API")
+app = FastAPI(title="FreshCart Supermarket API")
 
-if os.path.exists("/app/pictures"):
-    app.mount("/pictures", StaticFiles(directory="/app/pictures"), name="pictures")
+# ── Rate Limiter (slowapi) ───────────────────────────────────────────────────
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-if os.path.exists("/app/payment_slips"):
-    app.mount("/payment-slips", StaticFiles(directory="/app/payment_slips"), name="payment_slips")
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request, exc):
+    print(f"Validation Error for {request.url}: {exc.errors()}")
+    print(f"Body: {exc.body}")
+    return JSONResponse(status_code=422, content={"detail": exc.errors()})
+
+from fastapi import HTTPException
+@app.exception_handler(HTTPException)
+async def custom_http_exception_handler(request, exc):
+    print(f"HTTP Exception at {request.url}: {exc.status_code} - {exc.detail}")
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+PICTURES_DIR = os.environ.get("PICTURES_DIR", "/app/pictures")
+PAYMENT_SLIPS_DIR = os.environ.get("PAYMENT_SLIPS_DIR", "/app/payment_slips")
+os.makedirs(PICTURES_DIR, exist_ok=True)
+os.makedirs(PAYMENT_SLIPS_DIR, exist_ok=True)
+app.mount("/pictures", StaticFiles(directory=PICTURES_DIR), name="pictures")
+app.mount("/payment-slips", StaticFiles(directory=PAYMENT_SLIPS_DIR), name="payment_slips")
 
 # --- CORS Middleware ---
 _frontend_url = os.environ.get("FRONTEND_PUBLIC_URL", "").rstrip("/")
@@ -60,6 +86,7 @@ app.include_router(feedback_router)
 app.include_router(ml_router)
 app.include_router(recommendation_router)
 app.include_router(payment_router)
+app.include_router(contact_router)
 
 # ─── Seed Admin Account on Startup ───────────────────────────────────────────
 def seed_admin():
@@ -67,13 +94,20 @@ def seed_admin():
     from models.user import User
     db = SessionLocal()
     try:
-        admin_email = os.getenv("ADMIN_EMAIL", "admin@ransara.com")
+        admin_email = os.getenv("ADMIN_EMAIL", "admin@freshcart.lk")
         existing = db.query(User).filter(User.email == admin_email).first()
         if not existing:
             pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+            admin_pw = os.getenv("ADMIN_PASSWORD")
+            if not admin_pw:
+                import secrets
+                import string
+                alphabet = string.ascii_letters + string.digits + string.punctuation
+                admin_pw = ''.join(secrets.choice(alphabet) for i in range(16))
+                print(f"[SECURITY] Generated random password for admin account: {admin_pw}")
             admin = User(
                 email=admin_email,
-                password_hash=pwd_context.hash(os.getenv("ADMIN_PASSWORD", "Admin@123")),
+                password_hash=pwd_context.hash(admin_pw),
                 first_name=os.getenv("ADMIN_FIRSTNAME", "Market"),
                 last_name=os.getenv("ADMIN_LASTNAME", "Admin"),
                 role="admin",
@@ -82,79 +116,13 @@ def seed_admin():
             db.add(admin)
             db.commit()
             print(f"[SEED] Admin account created: {admin_email}")
+    except IntegrityError:
+        # Multiple Uvicorn workers start concurrently. Another worker may
+        # create the same admin after this worker's initial existence check.
+        db.rollback()
+        print(f"[SEED] Admin account already exists: {admin_email}")
     except Exception as e:
         print(f"[SEED] Error seeding admin: {e}")
-        db.rollback()
-    finally:
-        db.close()
-
-def load_init_data():
-    import os, csv, json
-    from database import SessionLocal, Base, engine
-    from models.user import User, Driver
-    from models.inventory import Category, Product, StockBatch
-    from models.suppliers import Supplier
-    from models.orders import Order, OrderItem, OrderDelivery
-    from models.feedback import Feedback
-    
-    csv_path = "/app/backend_init.csv"
-    if not os.path.exists(csv_path):
-        print("[INIT] No backend_init.csv found. Skipping mock data initialization.")
-        return
-        
-    db = SessionLocal()
-    try:
-        # Check if actually empty to prevent wiping real data on every single restart unless strictly enforced
-        # For demonstration purposes, wipe if init exists and we want a fresh demo
-        print("[INIT] Wiping and regenerating database from init.csv...")
-        
-        current_etype = None
-        with open(csv_path, "r", encoding="utf-8") as f:
-            reader = csv.reader(f)
-            next(reader, None) # skip header
-            
-            pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-            admin_pw = os.getenv("ADMIN_PASSWORD", "MySuperSecurePassword123!")
-            hashed_pw = pwd_context.hash(admin_pw)
-            user_count = 0
-            
-            for row in reader:
-                if len(row) < 2: continue
-                etype = row[0]
-                if current_etype is not None and etype != current_etype:
-                    db.flush()
-                current_etype = etype
-                
-                data = json.loads(row[1])
-                
-                if etype == "User" and user_count < 30:
-                    db.add(User(user_id=data["id"], email=data["email"], password_hash=hashed_pw,
-                                first_name=etype, last_name=str(data["id"]), role=data["role"], is_active=True))
-                    if data["role"] == "driver":
-                        db.add(Driver(user_id=data["id"], license_number=f"LIC-{data['id']}", vehicle_type="Mock Bike"))
-                    user_count += 1
-                    
-        db.commit()
-        
-        # Reset PostgreSQL sequences so auto-increment IDs don't collide with our manual insertions
-        try:
-            from sqlalchemy import text
-            db.execute(text("SELECT setval('users_user_id_seq', (SELECT MAX(user_id) FROM users))"))
-            db.execute(text("SELECT setval('orders_id_seq', (SELECT MAX(id) FROM orders))"))
-            db.execute(text("SELECT setval('products_id_seq', (SELECT MAX(id) FROM products))"))
-            db.execute(text("SELECT setval('stock_batches_id_seq', (SELECT MAX(id) FROM stock_batches))"))
-            db.execute(text("SELECT setval('feedbacks_id_seq', (SELECT MAX(id) FROM feedbacks))"))
-            db.commit()
-        except Exception as seq_e:
-            db.rollback()
-            print(f"[INIT] Notice: Could not reset sequences: {seq_e}")
-            
-        print("[INIT] Database successfully seeded from init.csv.")
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        import sys
-        print(f"[INIT] CRITICAL ERROR loading CSV: {e}", flush=True, file=sys.stderr)
         db.rollback()
     finally:
         db.close()
@@ -162,10 +130,92 @@ def load_init_data():
 @app.on_event("startup")
 def startup_event():
     seed_admin()
+    # INF-3: Warn if BACKEND_PUBLIC_URL is not set
+    if not os.environ.get("BACKEND_PUBLIC_URL"):
+        print(
+            "[WARNING] BACKEND_PUBLIC_URL is not set. "
+            "PayHere notify_url and product image URLs will default to "
+            "http://localhost:8000 which is unreachable from external services. "
+            "Set BACKEND_PUBLIC_URL=https://your-domain.com in .env for production."
+        )
+    # ML-1: Pre-train forecasting model in background so the admin panel
+    # loads instantly on first visit instead of blocking for minutes.
+    import threading
+    from database import SessionLocal
+    from ml import forecaster
+    def _train_in_background():
+        try:
+            db = SessionLocal()
+            print("[ML] Background training started…")
+            forecaster.train_forecaster(db)
+            print("[ML] Background training complete.")
+        except Exception as e:
+            print(f"[ML] Background training failed: {e}")
+        finally:
+            db.close()
+    threading.Thread(target=_train_in_background, daemon=True).start()
+
+
+
+
+# ── WebSocket: Admin notification channel ─────────────────────────────────────
+# Browsers cannot send custom headers during the WS handshake, so the JWT
+# token is accepted as a query parameter and validated server-side.
+@app.websocket("/ws/admin")
+async def websocket_admin(websocket: WebSocket, token: str = Query(...)):
+    from routers.auth_router import get_current_user
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        user_obj = get_current_user(token=token, db=db)
+        if user_obj.role != "admin":
+            await websocket.close(code=4003)
+            return
+    except Exception:
+        await websocket.close(code=4001)
+        return
+    finally:
+        db.close()
+
+    await ws_manager.connect_admin(websocket)
+    try:
+        while True:
+            # Keep the connection alive; we only push from the server side
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        ws_manager.disconnect_admin(websocket)
+
+
+# ── WebSocket: Customer notification channel ──────────────────────────────────
+@app.websocket("/ws/notifications")
+async def websocket_customer(websocket: WebSocket, token: str = Query(...)):
+    from routers.auth_router import get_current_user
+    from database import SessionLocal
+    db = SessionLocal()
+    try:
+        user_obj = get_current_user(token=token, db=db)
+        user_id = user_obj.user_id
+    except Exception:
+        await websocket.close(code=4001)
+        return
+    finally:
+        db.close()
+
+    await ws_manager.connect_user(websocket, user_id)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        ws_manager.disconnect_user(websocket, user_id)
 
 @app.get("/")
 def root():
-    return {"message": "Welcome to the Ransara Supermarket API backend!"}
+    return {"message": "Welcome to the FreshCart Supermarket API backend!"}
+
+@app.get("/health", include_in_schema=False)
+def health():
+    """Lightweight container health check that does not require authentication."""
+    return {"status": "ok"}
 
 @app.get("/test-db")
 def test_database_connection(db: Session = Depends(get_db)):

@@ -3,11 +3,6 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# System deps: libpq for psycopg2, gcc/g++ for ML native libs
-RUN apt-get update && apt-get install -y \
-    libpq-dev gcc g++ \
-    && rm -rf /var/lib/apt/lists/*
-
 # ── Layer 1: core API dependencies (fast, cached independently) ──────────────
 COPY requirements_base.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \

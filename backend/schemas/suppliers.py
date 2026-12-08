@@ -3,12 +3,16 @@ from pydantic import BaseModel, field_validator
 from typing import Optional
 
 class SupplierBase(BaseModel):
+    supplier_code: Optional[str] = None  # Auto-generated if not provided
     name: str
-    contact_email: Optional[str] = None
-    contact_phone: Optional[str] = None
-    contact_person: Optional[str] = None
-    address: Optional[str] = None
-    payment_terms: Optional[str] = None
+    contact_email: str
+    contact_phone: str
+    contact_person: str
+    address: str
+    payment_terms: str
+    status: str
+    category_ids: list[int] = []
+    items_ordered: int = 0
 
     @field_validator('contact_phone')
     @classmethod

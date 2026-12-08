@@ -1,5 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Star, Reply, AlertTriangle, MessageSquare, Search, Pencil, Trash2 } from 'lucide-react';
+import { MessageSquare, Star, CheckCircle, XCircle, Search, Reply, AlertTriangle, Pencil, Trash2 } from 'lucide-react';
+import api from '../api';
+import { useToast } from '../context/ToastContext';
+import AdminModal from '../components/AdminModal';
+
 function StarRating({ value }) {
   return (
     <div style={{ display: 'flex', gap: '2px' }}>
@@ -11,47 +15,32 @@ function StarRating({ value }) {
 }
 
 export default function AdminFeedback() {
+  const { addToast } = useToast();
   const [feedbacks, setFeedbacks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [replyInputs, setReplyInputs] = useState({});
   const [stats, setStats] = useState(null);
-  const [editingReplyId, setEditingReplyId] = useState(null);
-  const [editingReplyText, setEditingReplyText] = useState('');
-
-  const token = localStorage.getItem('token');
-
+  const [replyModal, setReplyModal] = useState(null);
   const fetchAll = () => {
     setLoading(true);
     Promise.all([
-      fetch('http://localhost:8000/feedback/', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.ok ? r.json() : []),
-      fetch('http://localhost:8000/feedback/stats', { headers: { Authorization: `Bearer ${token}` } }).then(r => r.ok ? r.json() : null),
-    ]).then(([data, statsData]) => {
-      setFeedbacks(data);
-      setStats(statsData);
+      api.get('/feedback/'),
+      api.get('/feedback/stats'),
+    ]).then(([feedbackRes, statsRes]) => {
+      setFeedbacks(feedbackRes.data || []);
+      setStats(statsRes.data);
     }).finally(() => setLoading(false));
   };
 
   useEffect(() => { fetchAll(); }, []);
 
-  const handleReply = async (id) => {
-  const reply = replyInputs[id]?.trim();
-  if (!reply) return;
-
-  await fetch(`http://localhost:8000/feedback/${id}/reply`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`
-    },
-    body: JSON.stringify({ reply }),
-  });
-
-  fetchAll();
-  setReplyInputs(prev => ({
-    ...prev,
-    [id]: ''
-  }));
+  const handleReply = async (event) => {
+    event.preventDefault();
+    const reply = replyModal?.text?.trim();
+    if (!reply) return;
+    await api.put(`/feedback/${replyModal.feedbackId}/reply`, { reply });
+    fetchAll();
+    setReplyModal(null);
   };
 
   const filtered = feedbacks.filter(fb =>
@@ -60,64 +49,23 @@ export default function AdminFeedback() {
     fb.message?.toLowerCase().includes(search.toLowerCase())
   );
 
- const startReplyEdit = (fb) => {
-  setEditingReplyId(fb.id);
-  setEditingReplyText(fb.reply || '');
+ const openReplyModal = (fb) => {
+  setReplyModal({ feedbackId: fb.id, customer: fb.user_name, text: fb.reply || '', isEdit: Boolean(fb.reply) });
 };
 
 const cancelReplyEdit = () => {
-  setEditingReplyId(null);
-  setEditingReplyText('');
-};
-
-const handleReplyUpdate = async (id) => {
-  const reply = editingReplyText.trim();
-  if (!reply) return;
-
-  await fetch(`http://localhost:8000/feedback/${id}/reply`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`
-    },
-    body: JSON.stringify({ reply }),
-  });
-
-  setEditingReplyId(null);
-  setEditingReplyText('');
-  fetchAll();
+  setReplyModal(null);
 };
 
 const handleReplyDelete = async (id) => {
   const confirmed = window.confirm('Are you sure you want to delete this reply?');
   if (!confirmed) return;
-
   try {
-    const res = await fetch(`http://localhost:8000/feedback/${id}/reply`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({ reply: '' }),
-    });
-
-    const data = await res.json();
-
-    if (!res.ok) {
-      alert(data.detail || 'Failed to delete reply');
-      return;
-    }
-
-    setEditingReplyId(null);
-    setEditingReplyText('');
-    setReplyInputs(prev => ({
-      ...prev,
-      [id]: ''
-    }));
+    await api.put(`/feedback/${id}/reply`, { reply: '' });
+    setReplyModal(null);
     fetchAll();
   } catch {
-    alert('Network error while deleting reply');
+    addToast('Network error while deleting reply', 'error');
   }
 };
   return (
@@ -144,15 +92,16 @@ const handleReplyDelete = async (id) => {
       )}
 
       {/* Search */}
-      <div className="card" style={{ padding: '16px', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-        <Search size={16} color="var(--text-light)" />
-        <input
-          className="input-field"
-          placeholder="Search feedbacks..."
-          value={search}
-          onChange={e => setSearch(e.target.value)}
-          style={{ border: 'none', padding: '4px 0', fontSize: '14px', flex: 1, outline: 'none', background: 'none' }}
-        />
+      <div className="admin-filter-container" style={{ marginBottom: '16px' }}>
+        <div className="admin-filter-search">
+          <Search size={16} />
+          <input
+            type="text"
+            placeholder="Search feedbacks..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+          />
+        </div>
       </div>
 
       {/* Feedback Cards */}
@@ -203,7 +152,7 @@ const handleReplyDelete = async (id) => {
   <div style={{ display: 'flex', gap: '8px' }}>
     <button
       type="button"
-      onClick={() => startReplyEdit(fb)}
+      onClick={() => openReplyModal(fb)}
       style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
       title="Edit Reply"
     >
@@ -221,58 +170,47 @@ const handleReplyDelete = async (id) => {
   </div>
 </div>
 
-    {editingReplyId === fb.id ? (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-        <input
-          className="input-field"
-          value={editingReplyText}
-          onChange={(e) => setEditingReplyText(e.target.value)}
-          style={{ padding: '9px 12px', fontSize: '13px' }}
-        />
-
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <button
-            type="button"
-            onClick={() => handleReplyUpdate(fb.id)}
-            className="btn btn-primary"
-            style={{ padding: '8px 14px', borderRadius: '7px' }}
-          >
-            Save
-          </button>
-
-          <button
-            type="button"
-            onClick={cancelReplyEdit}
-            className="btn"
-            style={{ padding: '8px 14px', borderRadius: '7px', border: '1px solid var(--border-light)' }}
-          >
-            Cancel
-          </button>
-        </div>
-      </div>
-    ) : (
-      <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: 0 }}>
-        {fb.reply}
-      </p>
-    )}
+    <p style={{ fontSize: '13px', color: 'var(--text-muted)', margin: 0 }}>
+      {fb.reply}
+    </p>
   </div>
 )}
 
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <input
-                  className="input-field"
-                  placeholder="Write a reply..."
-                  value={replyInputs[fb.id] || ''}
-                  onChange={e => setReplyInputs(prev => ({ ...prev, [fb.id]: e.target.value }))}
-                  style={{ flex: 1, padding: '9px 12px', fontSize: '13px' }}
-                />
-                <button onClick={() => handleReply(fb.id)} className="btn btn-primary" style={{ padding: '9px 14px', gap: '5px', borderRadius: '7px' }}>
-                  <Reply size={14} /> Reply
+              {!fb.reply && (
+                <button type="button" onClick={() => openReplyModal(fb)} className="btn btn-primary" style={{ padding: '9px 14px', gap: '5px', borderRadius: '7px' }}>
+                  <Reply size={14} /> Write Reply
                 </button>
-              </div>
+              )}
             </div>
           ))}
         </div>
+      )}
+
+      {replyModal && (
+        <AdminModal
+          onClose={cancelReplyEdit}
+          title={replyModal.isEdit ? 'Edit Reply' : 'Reply to Feedback'}
+          subtitle={`Responding to ${replyModal.customer || 'customer'}`}
+          icon={<Reply size={20} />}
+          size="sm"
+        >
+          <form onSubmit={handleReply} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <textarea
+              className="input-field"
+              rows="6"
+              required
+              autoFocus
+              placeholder="Write your response..."
+              value={replyModal.text}
+              onChange={(event) => setReplyModal({...replyModal, text: event.target.value})}
+              style={{ resize: 'vertical', minHeight: '130px' }}
+            />
+            <div className="admin-modal-actions">
+              <button type="button" onClick={cancelReplyEdit} className="btn btn-secondary" style={{ padding: '10px 18px' }}>Cancel</button>
+              <button type="submit" className="btn btn-primary" style={{ padding: '10px 18px' }}>{replyModal.isEdit ? 'Save Reply' : 'Send Reply'}</button>
+            </div>
+          </form>
+        </AdminModal>
       )}
     </div>
   );

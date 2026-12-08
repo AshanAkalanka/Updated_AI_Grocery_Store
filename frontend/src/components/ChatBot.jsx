@@ -284,7 +284,9 @@ function ChatBot() {
                 }}>
                   
                   {(() => {
-                    let text = msg.content;
+                    let text = msg.content || "";
+                    if (typeof text !== "string") text = String(text);
+                    
                     let imageUrl = null;
                     let showPayment = false;
 

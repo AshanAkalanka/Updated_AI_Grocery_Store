@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { User, Shield, Users, UserCheck, Search, ToggleLeft, ToggleRight } from 'lucide-react';
+import { Users, UserCheck, Shield, User, Search, ToggleLeft, ToggleRight } from 'lucide-react';
+import api from '../api';
 
 function AdminUsers() {
   const [users, setUsers] = useState([]);
@@ -8,21 +9,19 @@ function AdminUsers() {
   const [sortField, setSortField] = useState('id');
   const [sortOrder, setSortOrder] = useState('desc');
   const [stats, setStats] = useState({ total: 0, active: 0, admins: 0, customers: 0 });
-  const token = localStorage.getItem('token');
-
   const fetchUsers = async () => {
     try {
       const [usersRes, statsRes] = await Promise.all([
-        fetch('http://localhost:8000/users/', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('http://localhost:8000/users/stats', { headers: { Authorization: `Bearer ${token}` } }),
+        api.get('/users/'),
+        api.get('/users/stats'),
       ]);
-      if (usersRes.ok) setUsers(await usersRes.json());
-      if (statsRes.ok) setStats(await statsRes.json());
+      setUsers(usersRes.data || []);
+      setStats(statsRes.data || stats);
     } catch (error) { console.error(error); }
   };
 
   const handleToggleStatus = async (userId) => {
-    await fetch(`http://localhost:8000/users/${userId}/status`, { method: 'PUT', headers: { Authorization: `Bearer ${token}` } });
+    await api.put(`/users/${userId}/status`);
     fetchUsers();
   };
 
@@ -78,43 +77,41 @@ function AdminUsers() {
 
       {/* TABLE CARD */}
       <div className="card" style={{ padding: '24px' }}>
-        <div style={{ display: 'flex', gap: '15px', marginBottom: '20px', flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative', flex: 1, minWidth: '250px' }}>
-            <Search size={16} color="var(--text-light)" style={{ position: 'absolute', left: '14px', top: '50%', transform: 'translateY(-50%)' }} />
+        <div className="admin-filter-container">
+          <div className="admin-filter-search">
+            <Search size={16} />
             <input
               type="text"
               placeholder="Search by name or email..."
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
-              className="input-field"
-              style={{ paddingLeft: '38px', fontSize: '14px', margin: 0, width: '100%' }}
             />
           </div>
           <select 
-            className="input-field" 
+            className="admin-filter-select" 
             value={roleFilter} 
             onChange={e => setRoleFilter(e.target.value)}
-            style={{ width: '150px', margin: 0 }}
+            style={{ width: '160px' }}
           >
             <option value="All">All Roles</option>
             <option value="Admin">Admin</option>
             <option value="Customer">Customer</option>
           </select>
           <select 
-            className="input-field" 
+            className="admin-filter-select" 
             value={sortField} 
             onChange={e => setSortField(e.target.value)}
-            style={{ width: '150px', margin: 0 }}
+            style={{ width: '160px' }}
           >
             <option value="id">Sort by ID</option>
             <option value="name">Sort by Name</option>
             <option value="role">Sort by Role</option>
           </select>
           <select 
-            className="input-field" 
+            className="admin-filter-select" 
             value={sortOrder} 
             onChange={e => setSortOrder(e.target.value)}
-            style={{ width: '130px', margin: 0 }}
+            style={{ width: '140px' }}
           >
             <option value="asc">Ascending</option>
             <option value="desc">Descending</option>

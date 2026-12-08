@@ -16,7 +16,6 @@
     "lucide-react": "^0.475.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-image-crop": "^11.0.5",
     "react-router-dom": "^7.2.0"
   },
   "devDependencies": {

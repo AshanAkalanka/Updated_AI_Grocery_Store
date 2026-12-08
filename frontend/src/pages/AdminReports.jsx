@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { TrendingUp, BarChart2, ShoppingBag, DollarSign, Loader2, Calendar, RefreshCw } from 'lucide-react';
+import { BarChart2, TrendingUp, ShoppingCart, Calendar, RefreshCw, DollarSign, ShoppingBag, Loader2 } from 'lucide-react';
+import api from '../api';
+
 
 const STATUS_COLORS = {
   Pending:            '#f59e0b',
@@ -109,13 +111,9 @@ export default function AdminReports() {
 
   const fetchReports = useCallback(async (from, to) => {
     setLoading(true);
-    const token = localStorage.getItem('token');
     try {
-      const res = await fetch(
-        `http://localhost:8000/orders/reports?from_date=${from}&to_date=${to}`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      if (res.ok) setData(await res.json());
+      const res = await api.get(`/orders/reports?from_date=${from}&to_date=${to}`);
+      setData(res.data);
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
   }, []);
@@ -171,10 +169,10 @@ export default function AdminReports() {
           {/* Custom range inputs */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: 'auto' }}>
             <input type="date" value={fromDate} onChange={e => { setFromDate(e.target.value); setActivePreset(-1); }}
-              style={{ padding: '6px 10px', borderRadius: '7px', border: '1px solid var(--border-light)', fontSize: '13px', outline: 'none' }} />
+              style={{ padding: '6px 12px', borderRadius: '9999px', border: '1px solid #e2e8f0', fontSize: '13px', outline: 'none' }} />
             <span style={{ color: 'var(--text-muted)', fontSize: '13px' }}>to</span>
             <input type="date" value={toDate} onChange={e => { setToDate(e.target.value); setActivePreset(-1); }}
-              style={{ padding: '6px 10px', borderRadius: '7px', border: '1px solid var(--border-light)', fontSize: '13px', outline: 'none' }} />
+              style={{ padding: '6px 12px', borderRadius: '9999px', border: '1px solid #e2e8f0', fontSize: '13px', outline: 'none' }} />
             <button onClick={applyCustom} className="btn btn-primary" style={{ padding: '6px 14px', fontSize: '13px' }}>
               <RefreshCw size={13} /> Apply
             </button>

@@ -23,7 +23,7 @@ for arg in "$@"; do
 done
 
 echo "══════════════════════════════════════════════════"
-echo "  Ransara ML Pipeline  (manual re-run)"
+echo "  FreshCart ML Pipeline  (manual re-run)"
 [ "$RESEED" = true ] && echo "  Mode: FULL re-seed + retrain"
 echo "══════════════════════════════════════════════════"
 

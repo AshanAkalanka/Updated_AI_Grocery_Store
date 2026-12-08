@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# entrypoint.sh  —  Ransara Supermarket Backend Startup
+# entrypoint.sh  —  FreshCart Supermarket Backend Startup
 # =============================================================================
 # This script is the single entrypoint for the backend Docker container.
 #
@@ -67,6 +67,38 @@ Base.metadata.create_all(bind=engine)
 print('  Tables OK.')
 " 2>&1
 
+# ─── Column migrations (idempotent ALTER TABLE for new columns) ──────────────
+echo "$LOG_PREFIX Running column migrations…"
+python3 -c "
+import sys; sys.path.insert(0, '/app')
+from sqlalchemy import text
+from database import engine
+
+migrations = [
+    # Add rating_count to drivers if not present (added in v2 audit)
+    '''ALTER TABLE drivers ADD COLUMN IF NOT EXISTS rating_count INTEGER NOT NULL DEFAULT 0;''',
+    # SEC-2: OTP brute-force protection counter (added in v3 audit)
+    '''ALTER TABLE orders ADD COLUMN IF NOT EXISTS otp_attempts INTEGER NOT NULL DEFAULT 0;''',
+    # BUG-6: Admin messages table for chat rate-limit fallback (added in v3 audit)
+    '''CREATE TABLE IF NOT EXISTS admin_messages (
+        id SERIAL PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+        subject VARCHAR(255) NOT NULL,
+        message VARCHAR(2000) NOT NULL,
+        is_read BOOLEAN NOT NULL DEFAULT FALSE,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    );''',
+]
+with engine.connect() as conn:
+    for stmt in migrations:
+        try:
+            conn.execute(text(stmt))
+            conn.commit()
+        except Exception as e:
+            print(f'  Migration notice: {e}')
+print('  Column migrations OK.')
+" 2>&1
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. Check if DB already has seeded orders
 # ─────────────────────────────────────────────────────────────────────────────
@@ -91,7 +123,9 @@ except Exception:
 
 echo "$LOG_PREFIX Order count in DB: ${ORDER_COUNT}"
 
-if [ "$ORDER_COUNT" -gt "1000" ]; then
+SEED_LIMIT="${SEED_LIMIT:-50}"
+
+if [ "$ORDER_COUNT" -ge "$SEED_LIMIT" ]; then
     echo "$LOG_PREFIX ✓ Database already seeded (${ORDER_COUNT} orders). Skipping pipeline."
 else
     echo "$LOG_PREFIX ● Database is empty or minimal. Running ML pipeline…"

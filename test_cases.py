@@ -21,17 +21,24 @@ import time
 import requests
 
 # ─── Configuration ────────────────────────────────────────────────────────────
-BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
+BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8080")
 ADMIN_EMAIL    = os.getenv("ADMIN_EMAIL",    "admin@ranasara.com")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "MySuperSecurePassword123!")
+DUMMY_EMAIL = "dummy_customer@freshcart.internal"
+DUMMY_PASSWORD = "DummyCustomer2023!"
+TOKEN_CACHE = {}
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
 def get_token(email: str, password: str) -> str:
     """Log in and return a JWT bearer token."""
-    r = requests.post(f"{BASE_URL}/auth/login", data={"username": email, "password": password})
+    if email in TOKEN_CACHE:
+        return TOKEN_CACHE[email]
+    r = requests.post(f"{BASE_URL}/users/login", data={"username": email, "password": password})
     assert r.status_code == 200, f"Login failed ({r.status_code}): {r.text}"
-    return r.json()["access_token"]
+    token = r.json()["access_token"]
+    TOKEN_CACHE[email] = token
+    return token
 
 
 def auth_header(token: str) -> dict:
@@ -40,9 +47,11 @@ def auth_header(token: str) -> dict:
 
 def get_first_order_id(token: str | None = None) -> int:
     """Return any real order ID from the database."""
-    headers = auth_header(token) if token else {}
+    token = token or get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    headers = auth_header(token)
     r = requests.get(f"{BASE_URL}/orders/", headers=headers)
-    orders = r.json()
+    assert r.status_code == 200, f"Order list failed ({r.status_code}): {r.text}"
+    orders = r.json()["orders"]
     assert len(orders) > 0, "No orders in DB — run generate_init_csv.py first"
     return orders[0]["id"]
 
@@ -80,7 +89,7 @@ def test_01_backend_is_reachable():
 # ── Test 2: Admin login ────────────────────────────────────────────────────────
 def test_02_admin_login_succeeds():
     """Admin login must return an access_token."""
-    r = requests.post(f"{BASE_URL}/auth/login",
+    r = requests.post(f"{BASE_URL}/users/login",
                       data={"username": ADMIN_EMAIL, "password": ADMIN_PASSWORD})
     assert r.status_code == 200, f"Login failed: {r.text}"
     body = r.json()
@@ -91,15 +100,19 @@ def test_02_admin_login_succeeds():
 # ── Test 3: Invalid credentials are rejected ──────────────────────────────────
 def test_03_login_with_wrong_password_fails():
     """Login with a bad password must return 401."""
-    r = requests.post(f"{BASE_URL}/auth/login",
+    r = requests.post(f"{BASE_URL}/users/login",
                       data={"username": ADMIN_EMAIL, "password": "WrongPassword!"})
     assert r.status_code in (401, 400), f"Expected 401/400, got {r.status_code}"
 
 
 # ── Test 4: Delivery config is readable without auth ──────────────────────────
 def test_04_delivery_config_is_public():
-    """GET /orders/delivery-config must be accessible without a token."""
-    r = requests.get(f"{BASE_URL}/orders/delivery-config")
+    """GET /orders/delivery-config must be accessible to an authenticated user."""
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    r = requests.get(
+        f"{BASE_URL}/orders/delivery-config",
+        headers=auth_header(token),
+    )
     assert r.status_code == 200, f"Expected 200, got {r.status_code}"
     cfg = r.json()
     required_keys = {"active_method", "fixed_fee", "base_distance_fee",
@@ -112,6 +125,12 @@ def test_04_delivery_config_is_public():
 def test_05_admin_can_update_delivery_config():
     """PUT /orders/delivery-config must persist changes."""
     token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    original_response = requests.get(
+        f"{BASE_URL}/orders/delivery-config",
+        headers=auth_header(token),
+    )
+    assert original_response.status_code == 200, original_response.text
+    original = original_response.json()
     new_fee = 499.0
     payload = {
         "active_method": "fixed",
@@ -123,22 +142,45 @@ def test_05_admin_can_update_delivery_config():
         "base_distance_fee": 200.0,
         "extra_distance_fee_per_km": 150.0,
     }
-    r = requests.put(f"{BASE_URL}/orders/delivery-config",
-                     json=payload, headers=auth_header(token))
-    assert r.status_code == 200, f"PUT failed: {r.text}"
+    try:
+        r = requests.put(f"{BASE_URL}/orders/delivery-config",
+                         json=payload, headers=auth_header(token))
+        assert r.status_code == 200, f"PUT failed: {r.text}"
 
-    # Verify persistence
-    r2 = requests.get(f"{BASE_URL}/orders/delivery-config")
-    assert r2.json()["fixed_fee"] == new_fee, "Updated fee not persisted"
+        # Verify persistence
+        r2 = requests.get(
+            f"{BASE_URL}/orders/delivery-config",
+            headers=auth_header(token),
+        )
+        assert r2.status_code == 200, f"GET verification failed: {r2.text}"
+        assert r2.json()["fixed_fee"] == new_fee, "Updated fee not persisted"
+    finally:
+        restore = {
+            key: original[key]
+            for key in (
+                "active_method", "fixed_fee", "base_weight_kg",
+                "base_weight_fee", "extra_weight_fee_per_kg",
+                "base_distance_km", "base_distance_fee",
+                "extra_distance_fee_per_km", "auto_assign_drivers",
+            )
+        }
+        requests.put(
+            f"{BASE_URL}/orders/delivery-config",
+            json=restore,
+            headers=auth_header(token),
+        )
 
 
 # ── Test 6: Admin orders list is non-empty ────────────────────────────────────
 def test_06_admin_can_list_all_orders():
     """GET /orders/ must return a list of order objects."""
-    r = requests.get(f"{BASE_URL}/orders/")
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    r = requests.get(f"{BASE_URL}/orders/", headers=auth_header(token))
     assert r.status_code == 200, f"Expected 200, got {r.status_code}"
-    orders = r.json()
+    body = r.json()
+    orders = body["orders"]
     assert isinstance(orders, list), "Expected a list"
+    assert body["total"] >= len(orders), "Invalid pagination total"
     assert len(orders) > 0, "Order list is empty — seed data may be missing"
     # Validate structure of first order
     first = orders[0]
@@ -178,7 +220,11 @@ def test_09_my_stats_returns_correct_shape():
 # ── Test 10: Dashboard stats returns expected structure ───────────────────────
 def test_10_dashboard_stats_returns_correct_shape():
     """GET /orders/dashboard-stats must return stats, recentOrders, lowStockItems."""
-    r = requests.get(f"{BASE_URL}/orders/dashboard-stats")
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    r = requests.get(
+        f"{BASE_URL}/orders/dashboard-stats",
+        headers=auth_header(token),
+    )
     assert r.status_code == 200, f"Expected 200, got {r.status_code}"
     data = r.json()
     assert "stats" in data, "Missing 'stats' key"
@@ -194,23 +240,48 @@ def test_10_dashboard_stats_returns_correct_shape():
 # ── Test 11: Order status update with valid status ────────────────────────────
 def test_11_admin_can_update_order_status():
     """PUT /orders/{id}/status must update status and return 200."""
-    order_id = get_first_order_id()
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    order_id = get_first_order_id(token)
+    original_orders = requests.get(
+        f"{BASE_URL}/orders/",
+        headers=auth_header(token),
+    ).json()["orders"]
+    original_status = next(o for o in original_orders if o["id"] == order_id)["current_status"]
     payload = {"status": "Processing"}
-    r = requests.put(f"{BASE_URL}/orders/{order_id}/status", json=payload)
-    assert r.status_code == 200, f"Expected 200, got {r.status_code}: {r.text}"
-    assert "message" in r.json(), "Response missing 'message'"
+    try:
+        r = requests.put(
+            f"{BASE_URL}/orders/{order_id}/status",
+            json=payload,
+            headers=auth_header(token),
+        )
+        assert r.status_code == 200, f"Expected 200, got {r.status_code}: {r.text}"
+        assert "message" in r.json(), "Response missing 'message'"
 
-    # Verify the status actually changed
-    orders = requests.get(f"{BASE_URL}/orders/").json()
-    updated = next((o for o in orders if o["id"] == order_id), None)
-    assert updated is not None, "Order not found after update"
-    assert updated["current_status"] == "Processing", "Status did not change"
+        # Verify the status actually changed
+        orders = requests.get(
+            f"{BASE_URL}/orders/",
+            headers=auth_header(token),
+        ).json()["orders"]
+        updated = next((o for o in orders if o["id"] == order_id), None)
+        assert updated is not None, "Order not found after update"
+        assert updated["current_status"] == "Processing", "Status did not change"
+    finally:
+        requests.put(
+            f"{BASE_URL}/orders/{order_id}/status",
+            json={"status": original_status},
+            headers=auth_header(token),
+        )
 
 
 # ── Test 12: Order status update with unknown order returns 404 ───────────────
 def test_12_update_nonexistent_order_returns_404():
     """PUT /orders/999999/status must return 404 for a non-existent order."""
-    r = requests.put(f"{BASE_URL}/orders/999999/status", json={"status": "Shipped"})
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    r = requests.put(
+        f"{BASE_URL}/orders/999999/status",
+        json={"status": "Out for Delivery"},
+        headers=auth_header(token),
+    )
     assert r.status_code == 404, f"Expected 404, got {r.status_code}"
 
 
@@ -218,22 +289,27 @@ def test_12_update_nonexistent_order_returns_404():
 def test_13_review_slip_on_order_without_slip_returns_400():
     """PUT /orders/{id}/review-slip on an order with no slip must return 400."""
     # Find an order that has no payment_slip_url
-    orders = requests.get(f"{BASE_URL}/orders/").json()
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    orders = requests.get(
+        f"{BASE_URL}/orders/",
+        headers=auth_header(token),
+    ).json()["orders"]
     no_slip = next((o for o in orders if not o.get("payment_slip_url")), None)
     if no_slip is None:
         print("     (skipped — all orders have a payment slip)")
         return
     r = requests.put(f"{BASE_URL}/orders/{no_slip['id']}/review-slip",
-                     json={"action": "approve"})
+                     json={"action": "approve"}, headers=auth_header(token))
     assert r.status_code == 400, f"Expected 400, got {r.status_code}"
 
 
 # ── Test 14: Slip review rejects bad action values ────────────────────────────
 def test_14_review_slip_with_invalid_action_returns_400():
     """PUT /orders/{id}/review-slip with action='pay' must return 400."""
-    order_id = get_first_order_id()
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    order_id = get_first_order_id(token)
     r = requests.put(f"{BASE_URL}/orders/{order_id}/review-slip",
-                     json={"action": "pay"})
+                     json={"action": "pay"}, headers=auth_header(token))
     # Either 400 (bad action) or 400 (no slip) — both are correct
     assert r.status_code == 400, f"Expected 400, got {r.status_code}"
 
@@ -241,13 +317,30 @@ def test_14_review_slip_with_invalid_action_returns_400():
 # ── Test 15: Valid order status values are accepted ───────────────────────────
 def test_15_all_valid_statuses_accepted():
     """The system must accept all canonical order statuses."""
-    order_id = get_first_order_id()
-    valid_statuses = ["Pending", "Processing", "Shipped", "Delivered", "Cancelled"]
-    for status in valid_statuses:
-        r = requests.put(f"{BASE_URL}/orders/{order_id}/status", json={"status": status})
-        assert r.status_code == 200, f"Status '{status}' rejected: {r.status_code} {r.text}"
-    # Restore to Pending
-    requests.put(f"{BASE_URL}/orders/{order_id}/status", json={"status": "Pending"})
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    order_id = get_first_order_id(token)
+    orders = requests.get(
+        f"{BASE_URL}/orders/",
+        headers=auth_header(token),
+    ).json()["orders"]
+    original_status = next(o for o in orders if o["id"] == order_id)["current_status"]
+    # Cancellation has an intentional stock-restoration side effect and is
+    # covered by dedicated workflow tests, so do not mutate seed stock here.
+    valid_statuses = ["Pending", "Processing", "Out for Delivery", "Completed", "Delivered"]
+    try:
+        for status in valid_statuses:
+            r = requests.put(
+                f"{BASE_URL}/orders/{order_id}/status",
+                json={"status": status},
+                headers=auth_header(token),
+            )
+            assert r.status_code == 200, f"Status '{status}' rejected: {r.status_code} {r.text}"
+    finally:
+        r = requests.put(
+            f"{BASE_URL}/orders/{order_id}/status",
+            json={"status": original_status},
+            headers=auth_header(token),
+        )
 
 
 # ── Test 16: Notification unread count requires auth ─────────────────────────
@@ -273,18 +366,8 @@ def test_17_admin_notification_count_returns_integer():
 # ── Test 18: Checkout rejects request with empty cart ─────────────────────────
 def test_18_checkout_with_no_cart_returns_400():
     """POST /orders/checkout for a user with no cart items must return 400."""
-    # Register a fresh throw-away user
-    ts = int(time.time())
-    reg = requests.post(f"{BASE_URL}/auth/register", json={
-        "first_name": "Test", "last_name": "User",
-        "email": f"testuser_{ts}@test.com",
-        "password": "TestPassword123!",
-        "phone": "0710000000"
-    })
-    if reg.status_code not in (200, 201):
-        print(f"     (skipped — could not register temp user: {reg.status_code})")
-        return
-    token = get_token(f"testuser_{ts}@test.com", "TestPassword123!")
+    # Reuse the deterministic internal customer so the test creates no users.
+    token = get_token(DUMMY_EMAIL, DUMMY_PASSWORD)
     r = requests.post(f"{BASE_URL}/orders/checkout",
                       data={"customer_name": "Test User", "delivery_type": "Store Pickup"},
                       headers=auth_header(token))
@@ -303,7 +386,11 @@ def test_19_driver_deliveries_rejected_for_non_driver():
 # ── Test 20: Order total amount is positive ────────────────────────────────────
 def test_20_all_seeded_orders_have_positive_total():
     """Every order in the DB must have a positive total_amount."""
-    orders = requests.get(f"{BASE_URL}/orders/").json()
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    orders = requests.get(
+        f"{BASE_URL}/orders/",
+        headers=auth_header(token),
+    ).json()["orders"]
     bad = [o["id"] for o in orders if o.get("total_amount", 0) <= 0]
     assert not bad, f"Orders with non-positive total_amount: {bad[:5]}"
 
@@ -330,6 +417,30 @@ def test_21_manual_driver_assignment():
     assert r.status_code == 200, f"Assignment failed: {r.text}"
     assert r.json()["message"] == "Driver assigned"
 
+
+def test_22_invalid_order_status_is_rejected():
+    """Unknown order statuses must not be persisted."""
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    order_id = get_first_order_id(token)
+    r = requests.put(
+        f"{BASE_URL}/orders/{order_id}/status",
+        json={"status": "Not A Real Status"},
+        headers=auth_header(token),
+    )
+    assert r.status_code == 400, f"Expected 400, got {r.status_code}: {r.text}"
+
+
+def test_23_negative_cart_quantity_is_rejected():
+    """Cart additions must always use a positive quantity."""
+    token = get_token(ADMIN_EMAIL, ADMIN_PASSWORD)
+    r = requests.post(
+        f"{BASE_URL}/cart/add",
+        json={"batch_id": 1, "quantity": -1},
+        headers=auth_header(token),
+    )
+    assert r.status_code == 422, f"Expected 422, got {r.status_code}: {r.text}"
+
+
 # ─── Runner ───────────────────────────────────────────────────────────────────
 
 ALL_TESTS = [
@@ -354,6 +465,8 @@ ALL_TESTS = [
     test_19_driver_deliveries_rejected_for_non_driver,
     test_20_all_seeded_orders_have_positive_total,
     test_21_manual_driver_assignment,
+    test_22_invalid_order_status_is_rejected,
+    test_23_negative_cart_quantity_is_rejected,
 ]
 
 

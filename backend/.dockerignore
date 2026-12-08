@@ -1,11 +1,15 @@
 __pycache__
-*.pyc
-.venv
-venv/
-.env
-.env.save
+*.py[cod]
+.pytest_cache
+grocery.db
+uploads
+payment_slips
+# Training source data is not needed at runtime; the trained model artifacts
+# below remain included.
+jigsaw-toxic-comment-train.csv
+feedback_dataset.csv
+backend_init.csv
+init.csv
+*.log
 .git
-Dockerfile
-.DS_Store
-*.pkl
-*.csv
+.idea

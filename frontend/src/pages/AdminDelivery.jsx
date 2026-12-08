@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Truck, Plus, Star, X, UserMinus, CheckCircle, AlertCircle, Mail, Phone, Shield, Save } from 'lucide-react';
+import { Settings, Truck, MapPin, Weight, DollarSign, ToggleLeft, ToggleRight, Save } from 'lucide-react';
+import api from '../api';
+import { useToast } from '../context/ToastContext';
+import AdminModal from '../components/AdminModal';
 
 function AdminDelivery() {
+  const { addToast } = useToast();
   const [config, setConfig] = useState({
     active_method: 'fixed',
     fixed_fee: 400.0,
@@ -15,17 +18,11 @@ function AdminDelivery() {
   });
 
   const [loading, setLoading] = useState(true);
-  const navigate = useNavigate();
-
+  const [showSettingsForm, setShowSettingsForm] = useState(false);
   const fetchConfig = async () => {
-    const token = localStorage.getItem('token');
-    if (!token) return navigate('/login');
-    
     try {
-      const res = await fetch('http://localhost:8000/orders/delivery-config', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      if (res.ok) setConfig(await res.json());
+      const res = await api.get('/orders/delivery-config');
+      setConfig(res.data);
     } catch (error) {
       console.error("Failed to load config:", error);
     } finally {
@@ -45,25 +42,13 @@ function AdminDelivery() {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    const token = localStorage.getItem('token');
-    
     try {
-      const res = await fetch('http://localhost:8000/orders/delivery-config', {
-        method: 'PUT',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` 
-        },
-        body: JSON.stringify(config)
-      });
-      
-      if (res.ok) {
-        alert("Delivery Configuration Updated Successfully! 🚚");
-      } else {
-        alert("Failed to save configuration.");
-      }
+      await api.put('/orders/delivery-config', config);
+      setShowSettingsForm(false);
+      addToast("Delivery Configuration Updated Successfully! 🚚", "success");
     } catch (error) {
       console.error("Save error:", error);
+      addToast("Failed to save configuration.", "error");
     }
   };
 
@@ -71,12 +56,40 @@ function AdminDelivery() {
 
   return (
     <div>
-      <div style={{ marginBottom: '20px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '18px', marginBottom: '20px' }}>
+        <div>
         <h2 style={{ color: '#2c3e50', margin: 0 }}>Delivery & Logistics Settings 🚚</h2>
         <p style={{ color: '#7f8c8d', margin: '5px 0 0 0' }}>Configure how delivery fees are calculated for your customers.</p>
+        </div>
+        <button type="button" className="btn btn-primary" onClick={() => setShowSettingsForm(true)} style={{ padding: '10px 18px', whiteSpace: 'nowrap' }}>
+          <Settings size={17} /> Edit Settings
+        </button>
       </div>
 
-      <form onSubmit={handleSave} style={{ backgroundColor: 'white', padding: '30px', borderRadius: '12px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
+      <div className="card admin-form-grid admin-form-grid--3" style={{ padding: '26px' }}>
+        <div>
+          <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '12px', marginBottom: '5px' }}>Active calculation</span>
+          <strong style={{ textTransform: 'capitalize' }}>{config.active_method}</strong>
+        </div>
+        <div>
+          <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '12px', marginBottom: '5px' }}>Fixed delivery fee</span>
+          <strong>Rs. {Number(config.fixed_fee || 0).toFixed(2)}</strong>
+        </div>
+        <div>
+          <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '12px', marginBottom: '5px' }}>Automatic driver assignment</span>
+          <strong style={{ color: config.auto_assign_drivers ? 'var(--color-primary)' : 'var(--text-muted)' }}>{config.auto_assign_drivers ? 'Enabled' : 'Disabled'}</strong>
+        </div>
+      </div>
+
+      {showSettingsForm && (
+      <AdminModal
+        onClose={() => { setShowSettingsForm(false); fetchConfig(); }}
+        title="Edit Delivery Settings"
+        subtitle="Choose the active fee method and driver allocation rules."
+        icon={<Settings size={20} />}
+        size="xl"
+      >
+      <form onSubmit={handleSave}>
         
         {/* Method Selector */}
         <div style={{ marginBottom: '30px', paddingBottom: '20px', borderBottom: '1px solid #eee' }}>
@@ -95,7 +108,7 @@ function AdminDelivery() {
         </div>
 
         {/* Dynamic Config Sections */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '30px' }}>
+        <div className="admin-form-grid" style={{ gap: '30px' }}>
           
           {/* Fixed Fee Settings */}
           <div style={{ opacity: config.active_method === 'fixed' ? 1 : 0.4 }}>
@@ -180,13 +193,16 @@ function AdminDelivery() {
         </div>
       </div>
 
-        <div style={{ marginTop: '30px', paddingTop: '20px', borderTop: '1px solid #eee', textAlign: 'right' }}>
+        <div className="admin-modal-actions" style={{ marginTop: '30px', paddingTop: '20px', borderTop: '1px solid #eee' }}>
+          <button type="button" onClick={() => { setShowSettingsForm(false); fetchConfig(); }} className="btn btn-secondary" style={{ padding: '12px 20px' }}>Cancel</button>
           <button type="submit" style={{ padding: '12px 25px', backgroundColor: '#27ae60', color: 'white', border: 'none', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
             <Save size={18} /> Save Settings
           </button>
         </div>
 
       </form>
+      </AdminModal>
+      )}
     </div>
   );
 }

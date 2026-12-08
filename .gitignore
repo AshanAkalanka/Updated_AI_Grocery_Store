@@ -15,3 +15,12 @@ dist-ssr/
 .DS_Store
 *.pkl
 *.csv
+
+# Local development and runtime data
+.idea/
+*.db
+backend/uploads/
+backend/payment_slips/
+pictures/
+model_accuracy/
+backend/ml/models/**/accuracy.json

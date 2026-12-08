@@ -1,0 +1,238 @@
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
+
+.static-page {
+  padding-bottom: 80px;
+}
+
+/* Contact Page Styles */
+.contact-hero {
+  background-color: #111; 
+  background-image: linear-gradient(rgba(0,0,0,0.6), rgba(0,0,0,0.6)), url('https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&q=80&w=1920');
+  background-size: cover;
+  background-position: center;
+  height: 350px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.contact-hero h1 {
+  font-family: 'Playfair Display', serif;
+  font-size: 56px;
+  color: white;
+  text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+  letter-spacing: 2px;
+  font-weight: 400;
+  margin: 0;
+  text-transform: uppercase;
+}
+
+.contact-form-container {
+  max-width: 600px;
+  margin: 60px auto 0;
+  padding: 0 20px;
+}
+
+.contact-form {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.contact-form input,
+.contact-form textarea {
+  width: 100%;
+  padding: 16px 20px;
+  border: 1px solid #d1d5db;
+  border-radius: 2px;
+  font-family: 'Poppins', sans-serif;
+  font-size: 14px;
+  letter-spacing: 1px;
+  color: #374151;
+  background-color: #fff;
+  outline: none;
+  transition: border-color 0.2s ease;
+}
+.contact-form input::placeholder,
+.contact-form textarea::placeholder {
+  color: #6b7280;
+  font-weight: 400;
+  text-transform: uppercase;
+}
+.contact-form input:focus,
+.contact-form textarea:focus {
+  border-color: #9ca3af;
+}
+
+.contact-form textarea {
+  min-height: 150px;
+  resize: vertical;
+}
+
+.contact-submit {
+  align-self: flex-start;
+  background-color: #111827;
+  color: #fff;
+  padding: 14px 40px;
+  border: none;
+  border-radius: 4px;
+  font-family: 'Poppins', sans-serif;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+.contact-submit:hover {
+  background-color: #374151;
+}
+
+
+/* FAQ Page Styles */
+.faq-container {
+  background-color: #eef8ec;
+  min-height: calc(100vh - 80px);
+  padding: 80px 5%;
+}
+.faq-page-title {
+  margin-bottom: 60px;
+  padding-left: 20px;
+}
+.faq-page-title h1 {
+  font-size: 32px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.faq-layout {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 60px;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.faq-left {
+  display: flex;
+  flex-direction: column;
+}
+
+.faq-left h2 {
+  font-size: 16px;
+  color: #4b5563;
+  font-weight: 400;
+  margin-bottom: 12px;
+}
+.faq-left h3 {
+  font-size: 36px;
+  color: #111827;
+  font-weight: 300;
+  margin-bottom: 16px;
+}
+.faq-left p {
+  color: #374151;
+  font-size: 15px;
+  line-height: 1.6;
+  margin-bottom: 40px;
+}
+.faq-left img {
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.faq-right {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.faq-item {
+  background: #ffffff;
+  border-radius: 4px;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.03);
+  overflow: hidden;
+}
+
+.faq-question {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  cursor: pointer;
+  user-select: none;
+}
+.faq-question-text {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 15px;
+  color: #1f2937;
+  font-weight: 400;
+}
+.faq-arrow {
+  width: 24px;
+  height: 24px;
+  background-color: #d1e8ce;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #2f8928;
+  font-size: 14px;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+.faq-arrow.open {
+  transform: rotate(90deg);
+}
+.faq-toggle-icon {
+  color: #6b7280;
+  font-size: 18px;
+  font-weight: 300;
+}
+
+.faq-answer {
+  padding: 0 24px 20px 64px;
+  color: #4b5563;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+
+/* About Page Styles */
+.about-container {
+  max-width: 900px;
+  margin: 80px auto;
+  padding: 0 24px;
+  background-color: transparent;
+}
+.about-title {
+  font-family: 'Playfair Display', serif;
+  font-size: 42px;
+  color: #111827;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  margin-bottom: 40px;
+  font-weight: 400;
+}
+.about-content p {
+  font-size: 16px;
+  line-height: 1.8;
+  color: #4b5563;
+  margin-bottom: 24px;
+  font-weight: 300;
+}
+
+@media (max-width: 768px) {
+  .faq-layout {
+    grid-template-columns: 1fr;
+  }
+  .contact-hero h1 {
+    font-size: 36px;
+  }
+  .about-title {
+    font-size: 32px;
+  }
+}

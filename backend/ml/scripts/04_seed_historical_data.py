@@ -40,9 +40,10 @@ REPO_ROOT  = BACKEND_DIR.parent
 SELL_PATH  = REPO_ROOT / "data" / "processed" / "selling_cleaned.csv"
 BUY_PATH   = REPO_ROOT / "data" / "processed" / "buying_cleaned.csv"
 
-DUMMY_EMAIL    = "dummy_customer@ransara.internal"
+DUMMY_EMAIL    = "dummy_customer@freshcart.internal"
 DUMMY_PASSWORD = "DummyCustomer2023!"
-BATCH_SIZE     = 500   # DB commit batch size
+SEED_LIMIT     = max(1, int(os.getenv("SEED_LIMIT", "50")))
+BATCH_SIZE     = min(500, SEED_LIMIT)
 
 
 # ---------------------------------------------------------------------------
@@ -81,23 +82,47 @@ def get_or_create_default_category(db):
 
 def seed_suppliers(db, buy_df):
     """Insert unique suppliers from buying data. Returns {name → Supplier}."""
-    unique_suppliers = (
-        buy_df["supplier"]
-        .dropna()
-        .str.strip()
-        .unique()
-    )
+    # Reserve one of the requested supplier slots for the default supplier
+    # used by the historical products.
+    imported_supplier_limit = max(0, SEED_LIMIT - 1)
+    unique_suppliers = sorted({
+        str(name).strip()
+        for name in buy_df["supplier"].dropna()
+        if str(name).strip() and str(name).strip() != "Unknown Supplier"
+    })[:imported_supplier_limit]
     supplier_map = {}
     existing = {s.name: s for s in db.query(Supplier).all()}
+    used_codes = {s.supplier_code for s in existing.values() if s.supplier_code}
+
+    def next_supplier_code():
+        """Return the next available deterministic code for imported suppliers."""
+        number = 1
+        while True:
+            code = f"HIST-{number:04d}"
+            if code not in used_codes:
+                used_codes.add(code)
+                return code
+            number += 1
+
+    def imported_supplier(name, address):
+        code = next_supplier_code()
+        return Supplier(
+            supplier_code=code,
+            name=name,
+            contact_email=f"{code.lower()}@seed.invalid",
+            contact_phone="0000000000",
+            contact_person="Historical import",
+            address=address,
+            payment_terms="Not specified",
+            status="Active",
+        )
 
     new_count = 0
     for name in unique_suppliers:
-        if not name or name == "Unknown Supplier":
-            continue
         if name in existing:
             supplier_map[name] = existing[name]
             continue
-        sup = Supplier(name=name, address="Extracted from invoice OCR")
+        sup = imported_supplier(name, "Extracted from invoice OCR")
         db.add(sup)
         db.flush()
         supplier_map[name] = sup
@@ -106,7 +131,7 @@ def seed_suppliers(db, buy_df):
 
     # Always ensure a "Historical Data" default supplier
     if "Historical Data" not in existing:
-        default_sup = Supplier(name="Historical Data", address="Auto-seeded")
+        default_sup = imported_supplier("Historical Data", "Auto-seeded")
         db.add(default_sup)
         db.flush()
         supplier_map["Historical Data"] = default_sup
@@ -133,6 +158,9 @@ def seed_products_and_batches(db, sell_df, supplier_map, default_category):
             unit_type  = ("unit_type",  lambda x: x.mode()[0] if len(x) else "NOS"),
         )
         .reset_index()
+        .sort_values(["product_name", "product_code"], kind="stable")
+        .drop_duplicates(subset=["product_code"], keep="first")
+        .head(SEED_LIMIT)
     )
 
     existing_products = {p.sku: p for p in db.query(Product).all()}
@@ -171,7 +199,8 @@ def seed_products_and_batches(db, sell_df, supplier_map, default_category):
                 batch_number    = f"HIST-BATCH-{code}",
                 buying_price    = buy_price,
                 retail_price    = round(avg_price, 2),
-                current_quantity= 0.0,   # historical — stock already sold
+                # Keep demo products purchasable after the historical import.
+                current_quantity= 100.0,
             )
             db.add(batch)
             db.flush()
@@ -198,13 +227,19 @@ def seed_orders(db, sell_df, dummy_user_id, product_map):
     ).all()
     existing_bill_ids = {r[0].replace("HIST-", "") for r in existing}
 
-    bills = sell_df.groupby("bill_id")
+    # Only seed orders containing one of the selected demo products, and cap
+    # the number of orders to the same deterministic project-wide limit.
+    eligible_names = set(product_map)
+    eligible_rows = sell_df[sell_df["product_name"].astype(str).str.strip().isin(eligible_names)]
+    bills = eligible_rows.groupby("bill_id", sort=True)
     total_orders = 0
     total_items  = 0
     skipped      = 0
     batch_orders = []
 
     for bill_id, bill_rows in bills:
+        if total_orders >= SEED_LIMIT:
+            break
         if str(bill_id) in existing_bill_ids:
             skipped += 1
             continue
@@ -258,7 +293,10 @@ def main():
     print("[04] Loading cleaned datasets …")
     sell_df = pd.read_csv(SELL_PATH, parse_dates=["date"], low_memory=False)
     buy_df  = pd.read_csv(BUY_PATH,  low_memory=False)
-    print(f"  Selling: {len(sell_df):,} rows | Buying: {len(buy_df):,} rows")
+    print(
+        f"  Selling: {len(sell_df):,} rows | Buying: {len(buy_df):,} rows "
+        f"| seed limit: {SEED_LIMIT}"
+    )
 
     db = SessionLocal()
     try:

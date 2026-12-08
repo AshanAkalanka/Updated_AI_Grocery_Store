@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Truck, Plus, Star, X, UserMinus, CheckCircle, AlertCircle, Mail, Phone, Shield } from 'lucide-react';
+import { Truck, Star, UserCheck, UserX, Phone, MapPin, Package, RefreshCw, UserMinus, Shield, Plus, Mail, CheckCircle, AlertCircle, Search } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import api from '../api';
+import AdminModal from '../components/AdminModal';
 
 function AdminDrivers() {
   const { addToast } = useToast();
@@ -27,16 +29,12 @@ function AdminDrivers() {
   const [statusFilter, setStatusFilter] = useState('All');
   const [sortField, setSortField] = useState('name');
   const [sortOrder, setSortOrder] = useState('asc');
+  const [driverPhoneError, setDriverPhoneError] = useState('');
 
   const fetchDrivers = async () => {
-    const token = localStorage.getItem('token');
     try {
-      const res = await fetch('http://localhost:8000/users/drivers', {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      if (res.ok) {
-        setDrivers(await res.json());
-      }
+      const res = await api.get('/users/drivers');
+      setDrivers(res.data);
     } catch (err) {
       console.error("Failed to fetch drivers:", err);
       addToast("Error connecting to driver database", "error");
@@ -78,57 +76,46 @@ function AdminDrivers() {
     return 0;
   });
 
+  const validateDriverPhone = (value) => {
+    if (!value || !value.trim()) return 'Phone number is required';
+    const localRegex = /^07\d{8}$/;
+    const intlRegex = /^\+\d{7,15}$/;
+    if (!localRegex.test(value.trim()) && !intlRegex.test(value.trim())) {
+      return 'Enter a valid number: 10-digit local (07XXXXXXXX) or international (+94XXXXXXXXX)';
+    }
+    return '';
+  };
+
   const handleAddDriver = async (e) => {
     e.preventDefault();
-    const pwdRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_\-+=\[\]{}|;':",./<>?`~])[A-Za-z\d!@#$%^&*()_\-+=\[\]{}|;':",./<>?`~]{8,}$/;
+    const pwdRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9])\S{8,}$/;
     if (!pwdRegex.test(formData.password)) {
       addToast('Password must be at least 8 chars long and contain an uppercase, lowercase, number, and special character', "error");
       return;
     }
-    const phoneRegex = /^(\d{10}|\+\d{10,15})$/;
-    if (!phoneRegex.test(formData.phone_number)) {
-      addToast('Phone number must be exactly 10 digits or international format (e.g. +94...)', "error");
+    const phoneErr = validateDriverPhone(formData.phone_number);
+    if (phoneErr) {
+      setDriverPhoneError(phoneErr);
       return;
     }
-    const token = localStorage.getItem('token');
-    
     try {
-      const res = await fetch('http://localhost:8000/users/register-driver', {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}` 
-        },
-        body: JSON.stringify(formData)
-      });
-
-      if (res.ok) {
-        addToast(`Driver ${formData.first_name} registered successfully!`, "success");
-        setShowAddForm(false);
-        setFormData(initialFormState);
-        fetchDrivers();
-      } else {
-        const errorData = await res.json();
-        addToast(errorData.detail || "Failed to register driver", "error");
-      }
+      await api.post('/users/register-driver', formData);
+      addToast(`Driver ${formData.first_name} registered successfully!`, "success");
+      setShowAddForm(false);
+      setFormData(initialFormState);
+      setDriverPhoneError('');
+      fetchDrivers();
     } catch (err) {
-      addToast("Network error during registration", "error");
+      addToast(err.response?.data?.detail || "Failed to register driver", "error");
     }
   };
 
   const handleDeleteDriver = async (userId) => {
     if (!window.confirm("Are you sure you want to remove this driver from the fleet?")) return;
-    
-    const token = localStorage.getItem('token');
     try {
-      const res = await fetch(`http://localhost:8000/users/${userId}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      if (res.ok) {
-        addToast("Driver removed successfully", "success");
-        fetchDrivers();
-      }
+      await api.delete(`/users/${userId}`);
+      addToast("Driver removed successfully", "success");
+      fetchDrivers();
     } catch (err) {
       addToast("Failed to remove driver", "error");
     }
@@ -141,24 +128,50 @@ function AdminDrivers() {
           <Truck color="var(--color-primary)" /> Fleet Management
         </h2>
         <button 
-          onClick={() => setShowAddForm(!showAddForm)} 
-          className={`btn ${showAddForm ? 'btn-secondary' : 'btn-primary'}`}
-          style={{ backgroundColor: showAddForm ? 'var(--color-danger)' : '', color: 'white' }}
+          onClick={() => setShowAddForm(true)}
+          className="btn btn-primary"
+          style={{ color: 'white' }}
         >
-          {showAddForm ? <><X size={18} /> Cancel</> : <><Plus size={18} /> Register Driver</>}
+          <Plus size={18} /> Register Driver
         </button>
       </div>
 
       {/* REGISTRATION FORM */}
       {showAddForm && (
-        <div className="card" style={{ marginBottom: '30px', borderTop: '4px solid var(--color-primary)' }}>
-          <h3 className="text-title" style={{ fontSize: '18px', marginBottom: '20px' }}>New Driver Credentials</h3>
+        <AdminModal
+          onClose={() => { setShowAddForm(false); setDriverPhoneError(''); }}
+          title="Register Driver"
+          subtitle="Create the driver's credentials and fleet profile."
+          icon={<Truck size={20} />}
+          size="lg"
+        >
           <form onSubmit={handleAddDriver} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
+            <div className="admin-form-grid">
               <input type="text" placeholder="First Name" required className="input-field" value={formData.first_name} onChange={e => setFormData({...formData, first_name: e.target.value})} />
               <input type="text" placeholder="Last Name" required className="input-field" value={formData.last_name} onChange={e => setFormData({...formData, last_name: e.target.value})} />
               <input type="email" placeholder="Email Address" required className="input-field" value={formData.email} onChange={e => setFormData({...formData, email: e.target.value})} />
-              <input type="text" placeholder="Phone Number" required className="input-field" value={formData.phone_number} onChange={e => setFormData({...formData, phone_number: e.target.value})} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <input
+                  type="tel"
+                  placeholder="07XXXXXXXX or +94XXXXXXXXX"
+                  required
+                  className="input-field"
+                  value={formData.phone_number}
+                  style={{
+                    border: driverPhoneError ? '1.5px solid #fca5a5' : undefined,
+                    backgroundColor: driverPhoneError ? '#fff5f5' : undefined,
+                    margin: 0
+                  }}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setFormData({...formData, phone_number: val});
+                    setDriverPhoneError(validateDriverPhone(val));
+                  }}
+                />
+                {driverPhoneError && (
+                  <span style={{ fontSize: '11px', color: '#dc2626' }}>{driverPhoneError}</span>
+                )}
+              </div>
               <input type="text" placeholder="License Plate / ID" required className="input-field" value={formData.license_number} onChange={e => setFormData({...formData, license_number: e.target.value})} />
               <select className="input-field" value={formData.vehicle_type} onChange={e => setFormData({...formData, vehicle_type: e.target.value})}>
                 <option value="Motorcycle">Motorcycle</option>
@@ -173,29 +186,31 @@ function AdminDrivers() {
                 Initial Password for driver login: <strong>{formData.password}</strong>
               </span>
             </div>
-            <button type="submit" className="btn btn-primary" style={{ alignSelf: 'flex-end', padding: '12px 30px' }}>
-              Add to Fleet
-            </button>
+            <div className="admin-modal-actions">
+              <button type="button" onClick={() => { setShowAddForm(false); setDriverPhoneError(''); }} className="btn btn-secondary" style={{ padding: '11px 20px' }}>Cancel</button>
+              <button type="submit" className="btn btn-primary" style={{ padding: '11px 24px' }}>Add to Fleet</button>
+            </div>
           </form>
-        </div>
+        </AdminModal>
       )}
 
       {/* DRIVER ROSTER */}
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div style={{ display: 'flex', gap: '15px', padding: '20px', flexWrap: 'wrap', borderBottom: '1px solid var(--border-light)' }}>
-          <input 
-            type="text" 
-            placeholder="Search by name or license..." 
-            className="input-field" 
-            value={searchQuery} 
-            onChange={e => setSearchQuery(e.target.value)}
-            style={{ width: '250px', margin: 0 }}
-          />
+        <div className="admin-filter-container" style={{ padding: '20px', borderBottom: '1px solid var(--border-light)', marginBottom: 0 }}>
+          <div className="admin-filter-search">
+            <Search size={16} />
+            <input 
+              type="text" 
+              placeholder="Search by name or license..." 
+              value={searchQuery} 
+              onChange={e => setSearchQuery(e.target.value)}
+            />
+          </div>
           <select 
-            className="input-field" 
+            className="admin-filter-select" 
             value={statusFilter} 
             onChange={e => setStatusFilter(e.target.value)}
-            style={{ width: '180px', margin: 0 }}
+            style={{ width: '180px' }}
           >
             <option value="All">All Statuses</option>
             <option value="Active">Active</option>
@@ -203,20 +218,20 @@ function AdminDrivers() {
             <option value="On Delivery">On Delivery</option>
           </select>
           <select 
-            className="input-field" 
+            className="admin-filter-select" 
             value={sortField} 
             onChange={e => setSortField(e.target.value)}
-            style={{ width: '180px', margin: 0 }}
+            style={{ width: '180px' }}
           >
             <option value="name">Sort by Name</option>
             <option value="rating">Sort by Rating</option>
             <option value="deliveries">Sort by Total Deliveries</option>
           </select>
           <select 
-            className="input-field" 
+            className="admin-filter-select" 
             value={sortOrder} 
             onChange={e => setSortOrder(e.target.value)}
-            style={{ width: '150px', margin: 0 }}
+            style={{ width: '150px' }}
           >
             <option value="asc">Ascending</option>
             <option value="desc">Descending</option>
